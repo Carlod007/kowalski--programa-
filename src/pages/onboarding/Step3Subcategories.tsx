@@ -3,6 +3,10 @@ import type { EssentialNeed } from "@/types/user";
 import type { SubcategoryRename } from "@/services/userService";
 import { formatCents } from "@/utils/currency";
 import { hasDuplicateCatalogName } from "@/utils/masterTables";
+import {
+  addSubcategorySuggestion,
+  getAvailableSubcategorySuggestions,
+} from "@/utils/onboarding";
 
 type SubcategoryKey = "necesidad" | "ocio";
 
@@ -166,6 +170,32 @@ export default function Step3Subcategories({
     setNecEditingName(null);
   }
 
+  const necesidadSuggestions = getAvailableSubcategorySuggestions(
+    "necesidad",
+    necesidadRows.map((r) => r.name),
+  );
+  const ocioSuggestions = getAvailableSubcategorySuggestions("ocio", data.ocio);
+
+  function addSuggestedNecesidad(suggestion: string) {
+    setNecError(null);
+    const nextNames = addSubcategorySuggestion(
+      necesidadRows.map((r) => r.name),
+      suggestion,
+    );
+    if (nextNames.length === necesidadRows.length) return;
+    emitNecesidad([
+      ...necesidadRows,
+      { name: suggestion, monthlyAmountCents: 0 },
+    ]);
+  }
+
+  function addSuggestedOcio(suggestion: string) {
+    setOcioError(null);
+    const nextOcio = addSubcategorySuggestion(data.ocio, suggestion);
+    if (nextOcio.length === data.ocio.length) return;
+    onChange({ ...data, ocio: nextOcio }, essentialNeeds);
+  }
+
   function addOcio() {
     const value = ocioInput.trim();
     if (value === "") return;
@@ -300,6 +330,22 @@ export default function Step3Subcategories({
           </div>
         ))}
 
+        {necesidadSuggestions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-stone-400">Sugerencias:</span>
+            {necesidadSuggestions.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                onClick={() => addSuggestedNecesidad(suggestion)}
+                className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-medium text-teal-700"
+              >
+                + {suggestion}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="flex gap-2">
           <input
             value={necNameInput}
@@ -380,6 +426,22 @@ export default function Step3Subcategories({
             )}
           </div>
         ))}
+
+        {ocioSuggestions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-stone-400">Sugerencias:</span>
+            {ocioSuggestions.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                onClick={() => addSuggestedOcio(suggestion)}
+                className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-medium text-teal-700"
+              >
+                + {suggestion}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="flex gap-2">
           <input

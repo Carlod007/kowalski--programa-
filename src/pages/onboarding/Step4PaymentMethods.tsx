@@ -1,6 +1,11 @@
 import { useState } from "react";
 import type { PaymentMethod } from "@/types/user";
 import { hasDuplicateCatalogName } from "@/utils/masterTables";
+import {
+  addQuickCashPaymentMethod,
+  canAddQuickCashPaymentMethod,
+  QUICK_CASH_PAYMENT_METHOD_NAME,
+} from "@/utils/onboarding";
 
 type Props = {
   data: PaymentMethod[];
@@ -39,6 +44,13 @@ export default function Step4PaymentMethods({ data, onChange }: Props) {
         setEditName("");
       }
     }
+  }
+
+  const showQuickCash = canAddQuickCashPaymentMethod(data);
+
+  function handleAddQuickCash() {
+    setError(null);
+    onChange(addQuickCashPaymentMethod(data));
   }
 
   function addMethod() {
@@ -181,6 +193,19 @@ export default function Step4PaymentMethods({ data, onChange }: Props) {
           )}
         </div>
       ))}
+
+      {showQuickCash && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-stone-400">Opción rápida:</span>
+          <button
+            type="button"
+            onClick={handleAddQuickCash}
+            className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-medium text-teal-700"
+          >
+            + {QUICK_CASH_PAYMENT_METHOD_NAME}
+          </button>
+        </div>
+      )}
 
       <div className="flex gap-2">
         <input

@@ -56,7 +56,7 @@ import { saveGoalDefinitions } from "@/services/savingsGoalService";
 import BackButton from "@/components/BackButton";
 import DataDangerZone from "@/components/DataDangerZone";
 import DistributionMismatchBanner from "@/components/DistributionMismatchBanner";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   getResolvedTheme,
   saveTheme,
@@ -630,16 +630,24 @@ function IncomeSourcesSection() {
   );
 }
 
-function SubcategoriesSection() {
+function SubcategoriesSection({
+  defaultExpanded = false,
+}: {
+  defaultExpanded?: boolean;
+}) {
   const { user, userProfile, setUserProfile } = useAuthStore();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [subcategoriesDraft, setSubcategoriesDraft] = useState<Record<
     "necesidad" | "ocio",
     string[]
-  > | null>(null);
+  > | null>(() =>
+    defaultExpanded && userProfile ? userProfile.subcategories : null,
+  );
   const [essentialNeedsDraft, setEssentialNeedsDraft] = useState<
     EssentialNeed[] | null
-  >(null);
+  >(() =>
+    defaultExpanded && userProfile ? (userProfile.essentialNeeds ?? []) : null,
+  );
   const [renamesDraft, setRenamesDraft] = useState<SubcategoryRename[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -752,10 +760,16 @@ function SubcategoriesSection() {
   );
 }
 
-function PaymentMethodsSection() {
+function PaymentMethodsSection({
+  defaultExpanded = false,
+}: {
+  defaultExpanded?: boolean;
+}) {
   const { user, userProfile, setUserProfile } = useAuthStore();
-  const [expanded, setExpanded] = useState(false);
-  const [draft, setDraft] = useState<PaymentMethod[] | null>(null);
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [draft, setDraft] = useState<PaymentMethod[] | null>(() =>
+    defaultExpanded && userProfile ? userProfile.paymentMethods : null,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -841,10 +855,16 @@ function PaymentMethodsSection() {
   );
 }
 
-function SavingsGoalsSection() {
+function SavingsGoalsSection({
+  defaultExpanded = false,
+}: {
+  defaultExpanded?: boolean;
+}) {
   const { user, userProfile } = useAuthStore();
-  const [expanded, setExpanded] = useState(false);
-  const [draft, setDraft] = useState<SavingsGoal[] | null>(null);
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [draft, setDraft] = useState<SavingsGoal[] | null>(() =>
+    defaultExpanded && userProfile ? (userProfile.savingsGoals ?? []) : null,
+  );
   const [nameInput, setNameInput] = useState("");
   const [costInput, setCostInput] = useState("");
   const [kindInput, setKindInput] = useState<GoalKind>("compra");
@@ -1402,6 +1422,12 @@ function ClosingPolicySection() {
 
 export default function Settings() {
   const { user } = useAuthStore();
+  const location = useLocation();
+  const openSection = (
+    location.state as {
+      openSection?: "subcategories" | "payment-methods" | "goals";
+    } | null
+  )?.openSection;
   const [loggingOut, setLoggingOut] = useState(false);
   const isAdmin = !!ADMIN_UID && user?.uid === ADMIN_UID;
 
@@ -1433,8 +1459,12 @@ export default function Settings() {
         <div className="mt-2 divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white overflow-hidden">
           <DistributionSection />
           <IncomeSourcesSection />
-          <SubcategoriesSection />
-          <PaymentMethodsSection />
+          <SubcategoriesSection
+            defaultExpanded={openSection === "subcategories"}
+          />
+          <PaymentMethodsSection
+            defaultExpanded={openSection === "payment-methods"}
+          />
           <Link
             to="/expense-templates"
             className="flex w-full items-center justify-between px-4 py-3"
@@ -1451,7 +1481,7 @@ export default function Settings() {
             </span>
             <span className="text-sm text-stone-400">›</span>
           </Link>
-          <SavingsGoalsSection />
+          <SavingsGoalsSection defaultExpanded={openSection === "goals"} />
           {isAdmin && (
             <Link
               to="/admin"

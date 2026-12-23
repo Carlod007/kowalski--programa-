@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { getMinimumNecesidadRecommendation } from "@/utils/distribution";
 import { formatCents } from "@/utils/currency";
+import {
+  canAdvanceOnboardingStep,
+  getOnboardingStepValidationMessage,
+  ONBOARDING_TOTAL_STEPS,
+} from "@/utils/onboarding";
 import type {
   Source,
   PaymentMethod,
@@ -22,7 +27,7 @@ export type OnboardingData = {
   paymentMethods: PaymentMethod[];
 };
 
-const TOTAL_STEPS = 4;
+const TOTAL_STEPS = ONBOARDING_TOTAL_STEPS;
 
 function parseOptionalReferenceIncome(value: string): {
   cents: number;
@@ -81,15 +86,11 @@ export default function OnboardingFlow({
   const deficitKey = `${minimumRecommendation.basis}:${minimumRecommendation.basisCents}:${essentialNeedsTotalCents}`;
   const deficitAcknowledged = acknowledgedDeficitKey === deficitKey;
 
-  const distributionValid =
-    formData.distribution.necesidad +
-      formData.distribution.ocio +
-      formData.distribution.ahorro ===
-    100;
   const necesidadMeetsMinimum =
     minNecesidad === null || formData.distribution.necesidad >= minNecesidad;
 
   function next() {
+    if (!canAdvance) return;
     setStep((s) => s + 1);
   }
 
@@ -98,14 +99,24 @@ export default function OnboardingFlow({
     setStep((s) => s - 1);
   }
 
-  const canAdvance =
-    step === 1
-      ? formData.sources.length > 0
-      : step === 3
-        ? (!referenceApplies || !referenceIncome.invalid) &&
-          distributionValid &&
-          (hasDeficit ? deficitAcknowledged : necesidadMeetsMinimum)
-        : true;
+  const canAdvance = canAdvanceOnboardingStep({
+    step,
+    sources: formData.sources,
+    subcategories: formData.subcategories,
+    distribution: formData.distribution,
+    paymentMethods: formData.paymentMethods,
+    referenceApplies,
+    referenceIncomeInvalid: referenceIncome.invalid,
+    hasDeficit,
+    deficitAcknowledged,
+    necesidadMeetsMinimum,
+  });
+  const stepValidationMessage = getOnboardingStepValidationMessage({
+    step,
+    sources: formData.sources,
+    subcategories: formData.subcategories,
+    paymentMethods: formData.paymentMethods,
+  });
 
   async function persist() {
     setSaving(true);
@@ -120,6 +131,7 @@ export default function OnboardingFlow({
   }
 
   function handleFinishClick() {
+    if (!canAdvance) return;
     if (confirmMessage) {
       setShowConfirm(true);
     } else {
@@ -143,10 +155,8 @@ export default function OnboardingFlow({
           }}
         />
       )}
-      {step === 1 && formData.sources.length === 0 && (
-        <p className="mt-3 text-xs text-amber-700">
-          Agrega al menos una fuente para continuar.
-        </p>
+      {step === 1 && stepValidationMessage && (
+        <p className="mt-3 text-xs text-amber-700">{stepValidationMessage}</p>
       )}
       {step === 2 && (
         <Step3Subcategories
@@ -157,6 +167,9 @@ export default function OnboardingFlow({
             setFormData((d) => ({ ...d, subcategories, essentialNeeds }));
           }}
         />
+      )}
+      {step === 2 && stepValidationMessage && (
+        <p className="mt-3 text-xs text-amber-700">{stepValidationMessage}</p>
       )}
       {step === 3 && (
         <>
@@ -251,6 +264,9 @@ export default function OnboardingFlow({
             setFormData((d) => ({ ...d, paymentMethods }))
           }
         />
+      )}
+      {step === 4 && stepValidationMessage && (
+        <p className="mt-3 text-xs text-amber-700">{stepValidationMessage}</p>
       )}
 
       <div className="mt-auto flex flex-col gap-3">

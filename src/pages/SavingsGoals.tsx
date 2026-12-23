@@ -19,9 +19,9 @@ import type { SavingsGoal } from "@/types/user";
 import BackButton from "@/components/BackButton";
 import CategoryIcon from "@/components/CategoryIcon";
 
-export default function SavingsGoals() {
-  const user = useAuthStore((s) => s.user);
-  const userProfile = useAuthStore((s) => s.userProfile);
+export default function SavingsGoals({ user: propUser, userProfile: propUserProfile }: { user?: import("firebase/auth").User | null; userProfile?: import("@/types/user").User | null }) {
+  const storeUser = useAuthStore((s) => s.user); const user = propUser ?? storeUser;
+  const storeUserProfile = useAuthStore((s) => s.userProfile); const userProfile = propUserProfile ?? storeUserProfile;
 
   if (!user || !userProfile) return null;
 
@@ -82,10 +82,10 @@ export default function SavingsGoals() {
               Todavía no tienes metas de ahorro.
             </p>
             <Link
-              to="/settings"
-              className="mt-2 inline-block text-xs font-medium text-teal-600"
+              to="/settings" state={{ openSection: "goals" }}
+              className="mt-4 inline-block rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-medium text-white"
             >
-              Crear una en Ajustes →
+              Crear meta
             </Link>
           </div>
         ) : (

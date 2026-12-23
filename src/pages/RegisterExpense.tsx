@@ -367,7 +367,7 @@ export default function RegisterExpense() {
   );
 }
 
-function ExpenseDetailStep({
+export function ExpenseDetailStep({
   category,
   capCents,
   spentCents,
@@ -375,6 +375,8 @@ function ExpenseDetailStep({
   initialSuggestion,
   suggestionDescription,
   onBack,
+  userProfile: propUserProfile,
+  user: propUser,
 }: {
   category: keyof MonthCaps;
   capCents: number;
@@ -383,10 +385,14 @@ function ExpenseDetailStep({
   initialSuggestion: ExpenseSuggestion | null;
   suggestionDescription: string;
   onBack: () => void;
+  userProfile?: User | null;
+  user?: import("firebase/auth").User | null;
 }) {
   const navigate = useNavigate();
-  const user = useAuthStore((s) => s.user);
-  const userProfile = useAuthStore((s) => s.userProfile);
+  const storeUser = useAuthStore((s) => s.user);
+  const storeUserProfile = useAuthStore((s) => s.userProfile);
+  const user = propUser ?? storeUser;
+  const userProfile = propUserProfile ?? storeUserProfile;
   const initialSubcategory =
     initialTemplate?.subcategory ?? initialSuggestion?.subcategory ?? null;
   const [subcategory, setSubcategory] = useState<string | null>(() =>
@@ -441,6 +447,8 @@ function ExpenseDetailStep({
   const subcategories = userProfile?.subcategories[category] ?? [];
   const paymentMethods = userProfile?.paymentMethods ?? [];
   const essentialNeeds = userProfile?.essentialNeeds ?? [];
+  const missingSubcategories = subcategories.length === 0;
+  const missingPaymentMethods = paymentMethods.length === 0;
   const meta = CATEGORY_META[category];
   const status = getCategoryStatus(capCents, spentCents);
   const availableLoans = loans.filter((loan) => loan.borrowedAvailableCents > 0);
@@ -750,10 +758,21 @@ function ExpenseDetailStep({
 
         <div className="flex flex-col gap-2">
           <p className="text-sm font-medium text-stone-700">Subcategoría</p>
-          {subcategories.length === 0 ? (
-            <p className="text-sm text-stone-500">
-              No hay subcategorías configuradas para {meta.label}.
-            </p>
+          {missingSubcategories ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              <p>
+                No tienes subcategorías configuradas para {meta.label}. Agrega
+                al menos una en{" "}
+                <Link
+                  to="/settings"
+                  state={{ openSection: "subcategories" }}
+                  className="font-semibold underline"
+                >
+                  Ajustes
+                </Link>{" "}
+                para poder registrar este egreso.
+              </p>
+            </div>
           ) : category === "necesidad" ? (
             <div className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4">
               {fixedSubcategories.length > 0 && (
@@ -871,10 +890,20 @@ function ExpenseDetailStep({
             <p className="text-sm font-medium text-stone-700">
               Método de pago
             </p>
-            {paymentMethods.length === 0 ? (
-              <p className="text-sm text-stone-500">
-                No hay métodos de pago configurados.
-              </p>
+            {missingPaymentMethods ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                <p>
+                  No tienes métodos de pago configurados. Agrega uno en{" "}
+                  <Link
+                    to="/settings"
+                    state={{ openSection: "payment-methods" }}
+                    className="font-semibold underline"
+                  >
+                    Ajustes
+                  </Link>{" "}
+                  para poder registrar este egreso.
+                </p>
+              </div>
             ) : (
               <div className="flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2 text-stone-900">
                 <WalletIcon className="h-4 w-4 text-stone-400" />
@@ -1000,7 +1029,12 @@ function ExpenseDetailStep({
 
         <button
           type="submit"
-          disabled={isSubmitting || saving}
+          disabled={
+            isSubmitting ||
+            saving ||
+            missingSubcategories ||
+            (missingPaymentMethods && !selectedCreditCard)
+          }
           className="mt-2 rounded-xl bg-stone-900 py-3 font-medium text-white disabled:opacity-50"
         >
           {isSubmitting || saving ? "Guardando..." : "Guardar egreso"}
