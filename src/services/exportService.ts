@@ -11,11 +11,20 @@ import { compareRecordedTiming } from "@/utils/transactionTiming";
 import {
   buildHistoryRows,
   formatHistoryRowsAsCsv,
+  listMonthIdsInRange,
   type HistoryExportItem,
   type HistoryExportRow,
 } from "@/utils/historyExport";
 import type { Loan } from "@/types/loan";
+import type { Month } from "@/types/month";
 import type { Transaction } from "@/types/transaction";
+
+export type HistoryExportBundle = {
+  monthIds: string[];
+  monthsById: Record<string, Partial<Month>>;
+  items: HistoryExportItem[];
+  rows: HistoryExportRow[];
+};
 
 export async function getAvailableMonths(userId: string): Promise<string[]> {
   const monthsRef = collection(db, "users", userId, "months");
@@ -79,17 +88,75 @@ export async function getHistoryTransactions(
   return history;
 }
 
+export async function getHistoryExportBundle(
+  userId: string,
+  fromMonthId: string,
+  toMonthId: string,
+  timeZone?: string | null,
+): Promise<HistoryExportBundle> {
+  const monthsRef = collection(db, "users", userId, "months");
+  const q = query(
+    monthsRef,
+    where(documentId(), ">=", fromMonthId),
+    where(documentId(), "<=", toMonthId),
+    orderBy(documentId()),
+  );
+  const [monthDocs, importedLoanIds] = await Promise.all([
+    getDocs(q),
+    getImportedLoanIds(userId),
+  ]);
+
+  const monthsById: Record<string, Partial<Month>> = {};
+  const items: HistoryExportItem[] = [];
+
+  for (const monthDoc of monthDocs.docs) {
+    const monthId = monthDoc.id;
+    if (typeof monthDoc.data === "function") {
+      const data = monthDoc.data() as Partial<Month> | undefined;
+      if (data) {
+        monthsById[monthId] = data;
+      }
+    }
+    const txRef = collection(
+      db,
+      "users",
+      userId,
+      "months",
+      monthId,
+      "transactions",
+    );
+    const txSnap = await getDocs(txRef);
+
+    const ordered = txSnap.docs
+      .map((item) => ({ id: item.id, tx: item.data() as Transaction }))
+      .sort(
+        (a, b) => compareRecordedTiming(a.tx, b.tx) || a.id.localeCompare(b.id),
+      );
+    items.push(...ordered.map(({ tx }) => ({ monthId, tx })));
+  }
+
+  const rows = buildHistoryRows(items, { timeZone, importedLoanIds });
+  return {
+    monthIds: listMonthIdsInRange(fromMonthId, toMonthId),
+    monthsById,
+    items,
+    rows,
+  };
+}
+
 export async function getHistoryExportRows(
   userId: string,
   fromMonthId: string,
   toMonthId: string,
   timeZone?: string | null,
 ): Promise<HistoryExportRow[]> {
-  const [items, importedLoanIds] = await Promise.all([
-    getHistoryTransactions(userId, fromMonthId, toMonthId),
-    getImportedLoanIds(userId),
-  ]);
-  return buildHistoryRows(items, { timeZone, importedLoanIds });
+  const bundle = await getHistoryExportBundle(
+    userId,
+    fromMonthId,
+    toMonthId,
+    timeZone,
+  );
+  return bundle.rows;
 }
 
 export async function buildHistoryCsv(

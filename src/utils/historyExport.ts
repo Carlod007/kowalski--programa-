@@ -1,3 +1,4 @@
+import type { Month, MonthCaps } from "@/types/month";
 import type { Category, Transaction } from "@/types/transaction";
 import { CATEGORY_META } from "@/utils/category";
 import {
@@ -8,6 +9,7 @@ import {
   shiftMonthId,
   toDateInputValue,
 } from "@/utils/date";
+import { calculateDistribution } from "@/utils/distribution";
 import { classifyOutflow } from "@/utils/expenseClassification";
 import { getRecordedDate } from "@/utils/transactionTiming";
 
@@ -281,6 +283,384 @@ export function listMonthIdsInRange(
     cursor = shiftMonthId(cursor, 1);
   }
   return result;
+}
+
+export const BUDGET_VS_ACTUAL_HEADERS = [
+  "Mes",
+  "Estado",
+  "Sobre",
+  "% de reparto",
+  "Reparto de ingresos",
+  "Heredado",
+  "Déficit arrastrado",
+  "Traslados y ajustes netos (derivada)",
+  "Tope propio",
+  "Gastado propio",
+  "Disponible propio",
+  "% usado",
+  "Tope prestado",
+  "Gastado prestado",
+  "Disponible prestado",
+  "Nota",
+] as const;
+
+export type BudgetVsActualStatus = "Abierto" | "Cerrado" | "Sin datos";
+
+export type BudgetVsActualRow = {
+  monthId: string;
+  status: BudgetVsActualStatus;
+  envelope: "Necesidad" | "Ocio";
+  categoryKey: keyof MonthCaps;
+  distributionRatio: number;
+  incomeSplitCents: number;
+  inheritedCents: number;
+  carriedDeficitCents: number;
+  derivedNetAdjustmentsCents: number;
+  totalCapCents: number;
+  ownCapCents: number;
+  totalSpentCents: number;
+  ownSpentCents: number;
+  ownAvailableCents: number;
+  usedRatio: number;
+  borrowedCapCents: number;
+  loanFundedSpentCents: number;
+  borrowedAvailableCents: number;
+  note: string;
+};
+
+export type AnnualMatrixRow = {
+  envelope: "Necesidad" | "Ocio";
+  categoryKey: keyof MonthCaps;
+  subcategory: string;
+  byMonthCents: Record<string, number>;
+  totalCents: number;
+  shareOfTotal: number;
+};
+
+export type AnnualMatrixSubtotal = {
+  byMonthCents: Record<string, number>;
+  totalCents: number;
+  shareOfTotal: number;
+};
+
+export type AnnualMatrixData = {
+  monthIds: string[];
+  necesidadRows: AnnualMatrixRow[];
+  ocioRows: AnnualMatrixRow[];
+  necesidadSubtotal: AnnualMatrixSubtotal;
+  ocioSubtotal: AnnualMatrixSubtotal;
+  grandTotal: AnnualMatrixSubtotal;
+};
+
+const ENVELOPE_CATEGORIES: readonly (keyof MonthCaps)[] = [
+  "necesidad",
+  "ocio",
+];
+
+function resolveMonthIncomeSplitCents(
+  monthId: string,
+  categoryKey: keyof MonthCaps,
+  month: Partial<Month>,
+  items?: readonly HistoryExportItem[],
+): { cents: number; estimated: boolean } {
+  const distributedIncomes = (items ?? []).filter(
+    (item) =>
+      item.monthId === monthId &&
+      item.tx.type === "income" &&
+      !item.tx.isDirectSavings,
+  );
+
+  if (distributedIncomes.length > 0) {
+    let valid = true;
+    let sum = 0;
+    for (const item of distributedIncomes) {
+      if (item.tx.type !== "income") continue;
+      const part = item.tx.distribution?.[categoryKey];
+      if (typeof part !== "number" || !Number.isInteger(part) || part < 0) {
+        valid = false;
+        break;
+      }
+      sum += part;
+    }
+    if (valid) {
+      return { cents: sum, estimated: false };
+    }
+  }
+
+  const totalIncomeCents = month.totalIncomeCents ?? 0;
+  if (totalIncomeCents > 0 && month.distribution) {
+    const calculated = calculateDistribution(
+      totalIncomeCents,
+      month.distribution,
+    );
+    return { cents: calculated[categoryKey], estimated: true };
+  }
+
+  return { cents: 0, estimated: false };
+}
+
+export function buildBudgetVsActualRows(
+  monthIds: readonly string[],
+  monthsById: Readonly<Record<string, Partial<Month> | undefined>>,
+  items: readonly HistoryExportItem[] | undefined,
+  rows: readonly HistoryExportRow[],
+): BudgetVsActualRow[] {
+  const result: BudgetVsActualRow[] = [];
+
+  for (const monthId of monthIds) {
+    const month = monthsById[monthId];
+    for (const categoryKey of ENVELOPE_CATEGORIES) {
+      const envelope = CATEGORY_META[categoryKey].label as "Necesidad" | "Ocio";
+
+      if (!month) {
+        result.push({
+          monthId,
+          status: "Sin datos",
+          envelope,
+          categoryKey,
+          distributionRatio: 0,
+          incomeSplitCents: 0,
+          inheritedCents: 0,
+          carriedDeficitCents: 0,
+          derivedNetAdjustmentsCents: 0,
+          totalCapCents: 0,
+          ownCapCents: 0,
+          totalSpentCents: 0,
+          ownSpentCents: 0,
+          ownAvailableCents: 0,
+          usedRatio: 0,
+          borrowedCapCents: 0,
+          loanFundedSpentCents: 0,
+          borrowedAvailableCents: 0,
+          note: "Sin documento de mes en el rango",
+        });
+        continue;
+      }
+
+      const status: BudgetVsActualStatus = month.closed ? "Cerrado" : "Abierto";
+      const notes: string[] = [];
+      const missingLegacyFields: string[] = [];
+      const isLegacyMonth =
+        typeof month.borrowedCapsCents?.[categoryKey] !== "number" ||
+        typeof month.loanFundedSpentCents?.[categoryKey] !== "number" ||
+        (Boolean(month.closed) &&
+          month.remainder !== undefined &&
+          month.remainder.necesidadToNextMonthCents === undefined);
+
+      const distPct =
+        typeof month.distribution?.[categoryKey] === "number"
+          ? month.distribution[categoryKey]
+          : 0;
+      const distributionRatio = distPct / 100;
+
+      const { cents: incomeSplitCents, estimated } =
+        resolveMonthIncomeSplitCents(monthId, categoryKey, month, items);
+      if (estimated) {
+        notes.push("Reparto estimado desde totalIncomeCents");
+      }
+
+      let inheritedCents = 0;
+      if (categoryKey === "necesidad") {
+        if (typeof month.inheritedNecesidadCents === "number") {
+          inheritedCents = month.inheritedNecesidadCents;
+        } else if (isLegacyMonth) {
+          missingLegacyFields.push("inheritedNecesidadCents");
+        }
+      } else if (typeof month.inheritedOcioCents === "number") {
+        inheritedCents = month.inheritedOcioCents;
+      } else if (isLegacyMonth) {
+        missingLegacyFields.push("inheritedOcioCents");
+      }
+
+      let carriedDeficitCents = 0;
+      if (categoryKey === "necesidad") {
+        if (typeof month.carriedDeficitCents === "number") {
+          carriedDeficitCents = month.carriedDeficitCents;
+        } else if (isLegacyMonth) {
+          missingLegacyFields.push("carriedDeficitCents");
+        }
+      }
+
+      const totalCapCents = month.capsCents?.[categoryKey] ?? 0;
+      let borrowedCapCents = 0;
+      if (typeof month.borrowedCapsCents?.[categoryKey] === "number") {
+        borrowedCapCents = month.borrowedCapsCents[categoryKey];
+      } else {
+        missingLegacyFields.push("borrowedCapsCents");
+      }
+      const ownCapCents = totalCapCents - borrowedCapCents;
+      const derivedNetAdjustmentsCents =
+        ownCapCents - incomeSplitCents - inheritedCents;
+
+      const totalSpentCents = month.spentCents?.[categoryKey] ?? 0;
+      let loanFundedSpentCents = 0;
+      if (typeof month.loanFundedSpentCents?.[categoryKey] === "number") {
+        loanFundedSpentCents = month.loanFundedSpentCents[categoryKey];
+      } else {
+        missingLegacyFields.push("loanFundedSpentCents");
+      }
+      const ownSpentCents = totalSpentCents - loanFundedSpentCents;
+      const ownAvailableCents =
+        ownCapCents - ownSpentCents - carriedDeficitCents;
+      const usedRatio = ownCapCents > 0 ? ownSpentCents / ownCapCents : 0;
+      const borrowedAvailableCents = borrowedCapCents - loanFundedSpentCents;
+
+      if (missingLegacyFields.length > 0) {
+        notes.push(
+          `Mes legacy: campos ausentes tratados como 0 (${missingLegacyFields.join(", ")})`,
+        );
+      }
+
+      let movementsEnvelopeSpentCents = 0;
+      for (const row of rows) {
+        if (
+          row.monthId === monthId &&
+          row.categoryKey === categoryKey &&
+          (row.nature === "Consumo" || row.nature === "Pago de deuda")
+        ) {
+          movementsEnvelopeSpentCents += row.amountCents;
+        }
+      }
+      if (totalSpentCents !== movementsEnvelopeSpentCents) {
+        const diffCents = totalSpentCents - movementsEnvelopeSpentCents;
+        const sign = diffCents > 0 ? "+" : "";
+        notes.push(
+          `Diferencia vs Movimientos: ${sign}S/ ${(diffCents / 100).toFixed(2)}`,
+        );
+      }
+
+      result.push({
+        monthId,
+        status,
+        envelope,
+        categoryKey,
+        distributionRatio,
+        incomeSplitCents,
+        inheritedCents,
+        carriedDeficitCents,
+        derivedNetAdjustmentsCents,
+        totalCapCents,
+        ownCapCents,
+        totalSpentCents,
+        ownSpentCents,
+        ownAvailableCents,
+        usedRatio,
+        borrowedCapCents,
+        loanFundedSpentCents,
+        borrowedAvailableCents,
+        note: notes.join(" | "),
+      });
+    }
+  }
+
+  return result;
+}
+
+function emptyMonthRecord(monthIds: readonly string[]): Record<string, number> {
+  const map: Record<string, number> = {};
+  for (const monthId of monthIds) {
+    map[monthId] = 0;
+  }
+  return map;
+}
+
+export function buildAnnualMatrix(
+  monthIds: readonly string[],
+  rows: readonly HistoryExportRow[],
+): AnnualMatrixData {
+  const monthSet = new Set(monthIds);
+  const buckets: Record<keyof MonthCaps, Map<string, Record<string, number>>> =
+    {
+      necesidad: new Map(),
+      ocio: new Map(),
+    };
+
+  for (const row of rows) {
+    if (row.nature !== "Consumo") continue;
+    if (row.categoryKey !== "necesidad" && row.categoryKey !== "ocio") continue;
+    if (!monthSet.has(row.monthId)) continue;
+
+    const categoryMap = buckets[row.categoryKey];
+    let perMonth = categoryMap.get(row.subcategory);
+    if (!perMonth) {
+      perMonth = emptyMonthRecord(monthIds);
+      categoryMap.set(row.subcategory, perMonth);
+    }
+    perMonth[row.monthId] = (perMonth[row.monthId] ?? 0) + row.amountCents;
+  }
+
+  const buildEnvelopeSection = (
+    categoryKey: keyof MonthCaps,
+  ): { rows: AnnualMatrixRow[]; subtotal: AnnualMatrixSubtotal } => {
+    const envelope = CATEGORY_META[categoryKey].label as "Necesidad" | "Ocio";
+    const entries = Array.from(buckets[categoryKey].entries()).sort(([a], [b]) =>
+      a.localeCompare(b, "es"),
+    );
+
+    const subtotalByMonth = emptyMonthRecord(monthIds);
+    let subtotalCents = 0;
+
+    const sectionRows: AnnualMatrixRow[] = entries.map(
+      ([subcategory, byMonthCents]) => {
+        let rowTotal = 0;
+        for (const monthId of monthIds) {
+          const val = byMonthCents[monthId] ?? 0;
+          rowTotal += val;
+          subtotalByMonth[monthId] += val;
+        }
+        subtotalCents += rowTotal;
+        return {
+          envelope,
+          categoryKey,
+          subcategory,
+          byMonthCents,
+          totalCents: rowTotal,
+          shareOfTotal: 0,
+        };
+      },
+    );
+
+    return {
+      rows: sectionRows,
+      subtotal: {
+        byMonthCents: subtotalByMonth,
+        totalCents: subtotalCents,
+        shareOfTotal: 0,
+      },
+    };
+  };
+
+  const nec = buildEnvelopeSection("necesidad");
+  const ocio = buildEnvelopeSection("ocio");
+
+  const grandByMonth = emptyMonthRecord(monthIds);
+  for (const monthId of monthIds) {
+    grandByMonth[monthId] =
+      (nec.subtotal.byMonthCents[monthId] ?? 0) +
+      (ocio.subtotal.byMonthCents[monthId] ?? 0);
+  }
+  const grandTotalCents = nec.subtotal.totalCents + ocio.subtotal.totalCents;
+
+  const computeShare = (cents: number): number =>
+    grandTotalCents > 0 ? cents / grandTotalCents : 0;
+
+  for (const r of nec.rows) r.shareOfTotal = computeShare(r.totalCents);
+  for (const r of ocio.rows) r.shareOfTotal = computeShare(r.totalCents);
+  nec.subtotal.shareOfTotal = computeShare(nec.subtotal.totalCents);
+  ocio.subtotal.shareOfTotal = computeShare(ocio.subtotal.totalCents);
+
+  return {
+    monthIds: [...monthIds],
+    necesidadRows: nec.rows,
+    ocioRows: ocio.rows,
+    necesidadSubtotal: nec.subtotal,
+    ocioSubtotal: ocio.subtotal,
+    grandTotal: {
+      byMonthCents: grandByMonth,
+      totalCents: grandTotalCents,
+      shareOfTotal: grandTotalCents > 0 ? 1 : 0,
+    },
+  };
 }
 
 export function formatHistoryRowsAsCsv(rows: readonly HistoryExportRow[]): string {

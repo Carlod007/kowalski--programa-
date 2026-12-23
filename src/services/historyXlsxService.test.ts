@@ -1,7 +1,9 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it, vi } from "vitest";
+import type { Month } from "@/types/month";
 import type { Transaction } from "@/types/transaction";
 import {
+  BUDGET_VS_ACTUAL_HEADERS,
   buildHistoryRows,
   formatHistoryRowsAsCsv,
   HISTORY_EXPORT_HEADERS,
@@ -160,6 +162,8 @@ describe("exportación Excel y paridad CSV/XLSX (Etapa 1)", () => {
     expect(readback.worksheets.map((s) => s.name)).toEqual([
       "Resumen",
       "Movimientos",
+      "Presupuesto vs Real",
+      "Matriz Anual",
     ]);
 
     const summary = readback.getWorksheet("Resumen")!;
@@ -464,5 +468,445 @@ describe("exportación Excel y paridad CSV/XLSX (Etapa 1)", () => {
     expect(summary.getCell("A21").value).toBe(
       "Los totales se calculan con fórmulas sobre la hoja Movimientos",
     );
+  });
+});
+
+describe("exportación Excel Etapa 2: Presupuesto vs Real y Matriz Anual", () => {
+  it("genera Presupuesto vs Real y Matriz Anual con fórmulas vivas, mes legacy, mes vacío, inyección en subcategoría y paridad con Movimientos", async () => {
+    const stage2Items: HistoryExportItem[] = [
+      // Mes 2026-10: reparto 1000 al 50/30/20, gasto propio 400 Nec, gasto con préstamo 100 Nec
+      {
+        monthId: "2026-10",
+        tx: {
+          type: "income",
+          source: "Sueldo",
+          transactionDate: "2026-10-05",
+          localDate: "2026-10-05T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 100000,
+          distribution: { necesidad: 50000, ocio: 30000, ahorro: 20000 },
+        },
+      },
+      {
+        monthId: "2026-10",
+        tx: {
+          type: "loan",
+          loanId: "loan-oct",
+          lender: "Banco",
+          destinationCategory: "necesidad",
+          transactionDate: "2026-10-06",
+          localDate: "2026-10-06T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 10000,
+        },
+      },
+      {
+        monthId: "2026-10",
+        tx: {
+          type: "expense",
+          category: "necesidad",
+          subcategory: "Alquiler",
+          paymentMethod: "Transferencia",
+          transactionDate: "2026-10-07",
+          localDate: "2026-10-07T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 40000,
+        },
+      },
+      {
+        monthId: "2026-10",
+        tx: {
+          type: "expense",
+          category: "necesidad",
+          subcategory: "Emergencia",
+          paymentMethod: "Efectivo",
+          fundedByLoanId: "loan-oct",
+          fundedByLoanName: "Banco",
+          transactionDate: "2026-10-08",
+          localDate: "2026-10-08T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 10000,
+        },
+      },
+      // Mes 2026-11: sin movimientos
+      // Mes 2026-12: mes legacy cerrado + inyección de fórmulas en subcategorías + pago de deuda
+      {
+        monthId: "2026-12",
+        tx: {
+          type: "income",
+          source: "Honorarios",
+          transactionDate: "2026-12-03",
+          localDate: "2026-12-03T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 60000,
+          distribution: { necesidad: 30000, ocio: 18000, ahorro: 12000 },
+        },
+      },
+      {
+        monthId: "2026-12",
+        tx: {
+          type: "expense",
+          category: "necesidad",
+          subcategory: "=SUM(A1:A2)",
+          paymentMethod: "Efectivo",
+          transactionDate: "2026-12-10",
+          localDate: "2026-12-10T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 12000,
+        },
+      },
+      {
+        monthId: "2026-12",
+        tx: {
+          type: "expense",
+          category: "ocio",
+          subcategory: "+cine",
+          paymentMethod: "Tarjeta Visa",
+          creditCardId: "card-1",
+          creditCardName: "Visa Oro",
+          transactionDate: "2026-12-12",
+          localDate: "2026-12-12T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 8000,
+        },
+      },
+      {
+        monthId: "2026-12",
+        tx: {
+          type: "expense",
+          category: "necesidad",
+          subcategory: "Cuota préstamo",
+          paymentMethod: "Transferencia",
+          loanId: "loan-oct",
+          loanPaymentId: "pay-1",
+          transactionDate: "2026-12-15",
+          localDate: "2026-12-15T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 5000,
+        },
+      },
+    ];
+
+    const monthsById: Record<string, Partial<Month>> = {
+      "2026-10": {
+        totalIncomeCents: 100000,
+        distribution: { necesidad: 50, ocio: 30, ahorro: 20 },
+        // Necesidad: 500 reparto + 100 heredado + 80 traslado + 100 préstamo = 780
+        // Ocio: 300 reparto - 80 traslado = 220
+        capsCents: { necesidad: 78000, ocio: 22000 },
+        spentCents: { necesidad: 50000, ocio: 0 },
+        borrowedCapsCents: { necesidad: 10000, ocio: 0 },
+        loanFundedSpentCents: { necesidad: 10000, ocio: 0 },
+        inheritedNecesidadCents: 10000,
+        carriedDeficitCents: 5000,
+        ahorroContributedCents: 20000,
+        incomeCount: 1,
+        distributedIncomeCount: 1,
+        closed: false,
+      },
+      "2026-11": {
+        totalIncomeCents: 0,
+        distribution: { necesidad: 50, ocio: 30, ahorro: 20 },
+        capsCents: { necesidad: 0, ocio: 0 },
+        spentCents: { necesidad: 0, ocio: 0 },
+        borrowedCapsCents: { necesidad: 0, ocio: 0 },
+        loanFundedSpentCents: { necesidad: 0, ocio: 0 },
+        ahorroContributedCents: 0,
+        incomeCount: 0,
+        distributedIncomeCount: 0,
+        closed: false,
+      },
+      // Mes legacy sin campos opcionales (sin borrowedCapsCents, loanFundedSpentCents,
+      // inheritedNecesidadCents, inheritedOcioCents, carriedDeficitCents)
+      "2026-12": {
+        totalIncomeCents: 60000,
+        distribution: { necesidad: 50, ocio: 30, ahorro: 20 },
+        capsCents: { necesidad: 30000, ocio: 18000 },
+        spentCents: { necesidad: 17000, ocio: 8000 }, // 120 consumo + 50 pago de deuda en Nec; 80 consumo en Ocio
+        ahorroContributedCents: 12000,
+        incomeCount: 1,
+        closed: true,
+      },
+    };
+
+    const monthIds = ["2026-10", "2026-11", "2026-12"];
+    const rows = buildHistoryRows(stage2Items, { timeZone: "America/Lima" });
+    const bytes = await buildHistoryXlsx(rows, {
+      monthIds,
+      monthsById,
+      items: stage2Items,
+    });
+
+    const readback = new ExcelJS.Workbook();
+    await readback.xlsx.load(Buffer.from(bytes) as unknown as ExcelJS.Buffer);
+
+    expect(readback.worksheets.map((s) => s.name)).toEqual([
+      "Resumen",
+      "Movimientos",
+      "Presupuesto vs Real",
+      "Matriz Anual",
+    ]);
+
+    const summary = readback.getWorksheet("Resumen")!;
+    const movements = readback.getWorksheet("Movimientos")!;
+    const budget = readback.getWorksheet("Presupuesto vs Real")!;
+    const matrix = readback.getWorksheet("Matriz Anual")!;
+
+    // Restricciones estructurales en todas las hojas
+    for (const ws of [summary, movements, budget, matrix]) {
+      expect(ws.hasMerges).toBe(false);
+      expect(ws.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
+      const wsAny = ws as unknown as {
+        conditionalFormattings?: unknown[];
+        dataValidations?: { model?: Record<string, unknown> };
+      };
+      expect(wsAny.conditionalFormattings ?? []).toHaveLength(0);
+      expect(Object.keys(wsAny.dataValidations?.model ?? {})).toHaveLength(0);
+    }
+    expect(summary.autoFilter).toBeUndefined();
+    expect(movements.autoFilter).toBe("A1:M9");
+    expect(budget.autoFilter).toBe("A1:P7");
+    expect(matrix.autoFilter).toBe("A1:G8");
+
+    // Encabezados exactos de Presupuesto vs Real
+    const budgetHeaders = Array.from(
+      { length: BUDGET_VS_ACTUAL_HEADERS.length },
+      (_, idx) => budget.getRow(1).getCell(idx + 1).value,
+    );
+    expect(budgetHeaders).toEqual([...BUDGET_VS_ACTUAL_HEADERS]);
+
+    // Fila 2: 2026-10 Necesidad
+    expect(budget.getCell("A2").value).toBe("2026-10");
+    expect(budget.getCell("B2").value).toBe("Abierto");
+    expect(budget.getCell("C2").value).toBe("Necesidad");
+    expect(budget.getCell("D2").value).toBe(0.5);
+    expect(budget.getCell("E2").value).toBe(500);
+    expect(budget.getCell("F2").value).toBe(100);
+    expect(budget.getCell("G2").value).toBe(50);
+    expect(budget.getCell("H2").formula).toBe("I2-E2-F2");
+    expect(budget.getCell("H2").result).toBe(80);
+    expect(budget.getCell("I2").formula).toBe("780-M2");
+    expect(budget.getCell("I2").result).toBe(680);
+    expect(budget.getCell("J2").formula).toBe("500-N2");
+    expect(budget.getCell("J2").result).toBe(400);
+    expect(budget.getCell("K2").formula).toBe("I2-J2-G2");
+    expect(budget.getCell("K2").result).toBe(230);
+    expect(budget.getCell("L2").formula).toBe("IF(I2>0,J2/I2,0)");
+    expect(budget.getCell("L2").result).toBeCloseTo(400 / 680, 10);
+    expect(budget.getCell("M2").value).toBe(100);
+    expect(budget.getCell("N2").value).toBe(100);
+    expect(budget.getCell("O2").formula).toBe("M2-N2");
+    expect(budget.getCell("O2").result).toBe(0);
+    expect(budget.getCell("P2").value).toBe("");
+
+    // Fila 3: 2026-10 Ocio (traslado -80 hacia Necesidad)
+    expect(budget.getCell("C3").value).toBe("Ocio");
+    expect(budget.getCell("D3").value).toBe(0.3);
+    expect(budget.getCell("E3").value).toBe(300);
+    expect(budget.getCell("F3").value).toBe(0);
+    expect(budget.getCell("G3").value).toBe(0);
+    expect(budget.getCell("H3").formula).toBe("I3-E3-F3");
+    expect(budget.getCell("H3").result).toBe(-80);
+    expect(budget.getCell("I3").formula).toBe("220-M3");
+    expect(budget.getCell("I3").result).toBe(220);
+    expect(budget.getCell("J3").formula).toBe("0-N3");
+    expect(budget.getCell("J3").result).toBe(0);
+    expect(budget.getCell("K3").formula).toBe("I3-J3-G3");
+    expect(budget.getCell("K3").result).toBe(220);
+    expect(budget.getCell("L3").formula).toBe("IF(I3>0,J3/I3,0)");
+    expect(budget.getCell("L3").result).toBe(0);
+    expect(budget.getCell("O3").formula).toBe("M3-N3");
+    expect(budget.getCell("O3").result).toBe(0);
+    expect(budget.getCell("P3").value).toBe("");
+
+    // Filas 4-5: 2026-11 (mes vacío sin movimientos)
+    expect(budget.getCell("A4").value).toBe("2026-11");
+    expect(budget.getCell("I4").result).toBe(0);
+    expect(budget.getCell("J4").result).toBe(0);
+    expect(budget.getCell("K4").result).toBe(0);
+    expect(budget.getCell("L4").result).toBe(0);
+    expect(budget.getCell("A5").value).toBe("2026-11");
+    expect(budget.getCell("I5").result).toBe(0);
+
+    // Filas 6-7: 2026-12 (mes legacy cerrado, campos ausentes como 0 y marcados en Nota)
+    expect(budget.getCell("A6").value).toBe("2026-12");
+    expect(budget.getCell("B6").value).toBe("Cerrado");
+    expect(budget.getCell("C6").value).toBe("Necesidad");
+    expect(budget.getCell("I6").formula).toBe("300-M6");
+    expect(budget.getCell("I6").result).toBe(300);
+    expect(budget.getCell("J6").formula).toBe("170-N6");
+    expect(budget.getCell("J6").result).toBe(170); // 120 consumo + 50 pago de deuda
+    expect(budget.getCell("K6").formula).toBe("I6-J6-G6");
+    expect(budget.getCell("K6").result).toBe(130);
+    expect(budget.getCell("M6").value).toBe(0);
+    expect(budget.getCell("N6").value).toBe(0);
+    expect(String(budget.getCell("P6").value)).toContain("Mes legacy");
+    expect(String(budget.getCell("P6").value)).toContain("borrowedCapsCents");
+    expect(String(budget.getCell("P6").value)).toContain("loanFundedSpentCents");
+    expect(String(budget.getCell("P6").value)).toContain("inheritedNecesidadCents");
+    expect(String(budget.getCell("P6").value)).toContain("carriedDeficitCents");
+    expect(String(budget.getCell("P6").value)).not.toContain("Diferencia vs Movimientos");
+
+    expect(budget.getCell("C7").value).toBe("Ocio");
+    expect(budget.getCell("J7").result).toBe(80);
+    expect(String(budget.getCell("P7").value)).toContain("Mes legacy");
+    expect(String(budget.getCell("P7").value)).toContain("inheritedOcioCents");
+
+    // Nota de conciliación dentro de Presupuesto vs Real
+    expect(String(budget.getCell("A9").value)).toContain("Conciliación con Movimientos");
+    expect(String(budget.getCell("A9").value)).toContain("Consumo + Pagos de deuda");
+
+    // --- Matriz Anual ---
+    // Columnas: A Sobre, B Subcategoría, C 2026-10, D 2026-11, E 2026-12, F Total del rango (S/), G % del total
+    const matrixHeaders = Array.from(
+      { length: 7 },
+      (_, idx) => matrix.getRow(1).getCell(idx + 1).value,
+    );
+    expect(matrixHeaders).toEqual([
+      "Sobre",
+      "Subcategoría",
+      "2026-10",
+      "2026-11",
+      "2026-12",
+      "Total del rango (S/)",
+      "% del total",
+    ]);
+
+    // Subcategorías de Necesidad ordenadas (locale "es"): "=SUM(A1:A2)", "Alquiler", "Emergencia"
+    // El pago de deuda "Cuota préstamo" NO debe aparecer en Matriz Anual.
+    const matrixSubcats = [2, 3, 4, 6].map((r) => matrix.getCell(`B${r}`).value);
+    expect(matrixSubcats).toEqual(["=SUM(A1:A2)", "Alquiler", "Emergencia", "+cine"]);
+    expect(matrixSubcats).not.toContain("Cuota préstamo");
+
+    // Protección contra inyección de fórmulas en subcategorías (guardadas como texto explícito)
+    expect(matrix.getCell("B2").type).toBe(ExcelJS.ValueType.String);
+    expect(matrix.getCell("B2").numFmt).toBe("@");
+    expect(matrix.getCell("B6").type).toBe(ExcelJS.ValueType.String);
+    expect(matrix.getCell("B6").numFmt).toBe("@");
+
+    // Verificar fórmulas SUMIFS con "="&$B<r> y resultados por mes + totales
+    // Fila 2: =SUM(A1:A2) -> 2026-10: 0, 2026-11: 0, 2026-12: 120, Total: 120
+    expect(matrix.getCell("E2").formula).toBe(
+      'SUMIFS(Movimientos!$L$2:$L$9,Movimientos!$A$2:$A$9,E$1,Movimientos!$F$2:$F$9,"Consumo",Movimientos!$G$2:$G$9,$A2,Movimientos!$H$2:$H$9,"="&$B2)',
+    );
+    expect(matrix.getCell("C2").result).toBe(0);
+    expect(matrix.getCell("D2").result).toBe(0);
+    expect(matrix.getCell("E2").result).toBe(120);
+    expect(matrix.getCell("F2").formula).toBe("SUM(C2:E2)");
+    expect(matrix.getCell("F2").result).toBe(120);
+    expect(matrix.getCell("G2").formula).toBe("IF($F$8>0,F2/$F$8,0)");
+    expect(matrix.getCell("G2").result).toBeCloseTo(120 / 700, 10);
+
+    // Fila 3: Alquiler (400 en 2026-10)
+    expect(matrix.getCell("C3").result).toBe(400);
+    expect(matrix.getCell("D3").result).toBe(0);
+    expect(matrix.getCell("E3").result).toBe(0);
+    expect(matrix.getCell("F3").result).toBe(400);
+
+    // Fila 4: Emergencia (100 financiado con préstamo en 2026-10)
+    expect(matrix.getCell("C4").result).toBe(100);
+    expect(matrix.getCell("F4").result).toBe(100);
+
+    // Fila 5: Subtotal Necesidad = 620 (500 + 0 + 120)
+    expect(matrix.getCell("B5").value).toBe("Subtotal Necesidad");
+    expect(matrix.getCell("C5").formula).toBe("SUM(C2:C4)");
+    expect(matrix.getCell("C5").result).toBe(500);
+    expect(matrix.getCell("D5").formula).toBe("SUM(D2:D4)");
+    expect(matrix.getCell("D5").result).toBe(0);
+    expect(matrix.getCell("E5").formula).toBe("SUM(E2:E4)");
+    expect(matrix.getCell("E5").result).toBe(120);
+    expect(matrix.getCell("F5").formula).toBe("SUM(C5:E5)");
+    expect(matrix.getCell("F5").result).toBe(620);
+    expect(matrix.getCell("G5").result).toBeCloseTo(620 / 700, 10);
+
+    // Fila 6: +cine (80 en 2026-12)
+    expect(matrix.getCell("E6").result).toBe(80);
+    expect(matrix.getCell("F6").result).toBe(80);
+
+    // Fila 7: Subtotal Ocio = 80
+    expect(matrix.getCell("B7").value).toBe("Subtotal Ocio");
+    expect(matrix.getCell("E7").formula).toBe("SUM(E6:E6)");
+    expect(matrix.getCell("F7").result).toBe(80);
+    expect(matrix.getCell("G7").result).toBeCloseTo(80 / 700, 10);
+
+    // Fila 8: Total consumo = 700 (paridad exacta con Movimientos y Resumen!B6)
+    expect(matrix.getCell("B8").value).toBe("Total consumo");
+    expect(matrix.getCell("C8").formula).toBe("C5+C7");
+    expect(matrix.getCell("C8").result).toBe(500);
+    expect(matrix.getCell("D8").formula).toBe("D5+D7");
+    expect(matrix.getCell("D8").result).toBe(0);
+    expect(matrix.getCell("E8").formula).toBe("E5+E7");
+    expect(matrix.getCell("E8").result).toBe(200);
+    expect(matrix.getCell("F8").formula).toBe("SUM(C8:E8)");
+    expect(matrix.getCell("F8").result).toBe(700);
+    expect(matrix.getCell("G8").formula).toBe("IF($F$8>0,F8/$F$8,0)");
+    expect(matrix.getCell("G8").result).toBe(1);
+
+    // Paridad exacta contra Movimientos y Resumen!B6
+    const movementsConsumoSum = rows
+      .filter((r) => r.nature === "Consumo")
+      .reduce((acc, r) => acc + r.amountCents, 0);
+    expect(movementsConsumoSum / 100).toBe(700);
+    expect(summary.getCell("B6").result).toBe(700);
+
+    // Fila 10: Verificación vs Resumen = "OK" y diferencia 0
+    expect(matrix.getCell("A10").value).toBe("Verificación");
+    expect(matrix.getCell("F10").formula).toBe(
+      'IF(ROUND(ABS(F8-Resumen!$B$6),2)=0,"OK","Revisar diferencia")',
+    );
+    expect(matrix.getCell("F10").result).toBe("OK");
+    expect(matrix.getCell("G10").formula).toBe("F8-Resumen!$B$6");
+    expect(matrix.getCell("G10").result).toBe(0);
+  });
+
+  it("reporta diferencia vs Movimientos en Nota sin forzar cifras y maneja meses sin documento", async () => {
+    const partialItems: HistoryExportItem[] = [
+      {
+        monthId: "2026-10",
+        tx: {
+          type: "expense",
+          category: "necesidad",
+          subcategory: "Mercado",
+          paymentMethod: "Efectivo",
+          transactionDate: "2026-10-05",
+          localDate: "2026-10-05T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 10000,
+        },
+      },
+    ];
+    const monthsById: Record<string, Partial<Month>> = {
+      "2026-10": {
+        totalIncomeCents: 0,
+        distribution: { necesidad: 50, ocio: 30, ahorro: 20 },
+        capsCents: { necesidad: 50000, ocio: 30000 },
+        spentCents: { necesidad: 12500, ocio: 0 }, // S/ 25.00 por encima de Movimientos
+        borrowedCapsCents: { necesidad: 0, ocio: 0 },
+        loanFundedSpentCents: { necesidad: 0, ocio: 0 },
+        closed: false,
+      },
+      // 2026-11 omitido a propósito
+    };
+    const rows = buildHistoryRows(partialItems, { timeZone: "America/Lima" });
+    const bytes = await buildHistoryXlsx(rows, {
+      monthIds: ["2026-10", "2026-11"],
+      monthsById,
+      items: partialItems,
+    });
+
+    const readback = new ExcelJS.Workbook();
+    await readback.xlsx.load(Buffer.from(bytes) as unknown as ExcelJS.Buffer);
+    const budget = readback.getWorksheet("Presupuesto vs Real")!;
+
+    // No altera el valor real del mes (125), sino que informa la diferencia (+S/ 25.00)
+    expect(budget.getCell("J2").result).toBe(125);
+    expect(String(budget.getCell("P2").value)).toContain(
+      "Diferencia vs Movimientos: +S/ 25.00",
+    );
+
+    // Mes sin documento en monthsById
+    expect(budget.getCell("A4").value).toBe("2026-11");
+    expect(budget.getCell("B4").value).toBe("Sin datos");
+    expect(budget.getCell("P4").value).toBe("Sin documento de mes en el rango");
   });
 });
