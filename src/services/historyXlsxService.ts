@@ -3,6 +3,7 @@ import type { Cell, Worksheet } from "exceljs";
 import { getHistoryExportRows } from "@/services/exportService";
 import {
   HISTORY_EXPORT_HEADERS,
+  listMonthIdsInRange,
   summarizeHistoryRows,
   type HistoryExportRow,
 } from "@/utils/historyExport";
@@ -14,6 +15,26 @@ const HEADER_FILL: ExcelJS.Fill = {
   pattern: "solid",
   fgColor: { argb: "FF065F46" },
 };
+const TOTAL_FILL: ExcelJS.Fill = {
+  type: "pattern",
+  pattern: "solid",
+  fgColor: { argb: "FFECFDF5" },
+};
+
+const MONTHLY_HEADERS = [
+  "Mes",
+  "Ingresos repartidos",
+  "Aportes directos",
+  "Préstamos recibidos (aparte)",
+  "Consumo Necesidad",
+  "Consumo Ocio",
+  "Pagos de deuda",
+  "Uso de ahorro",
+  "Entradas propias menos egresos registrados",
+] as const;
+
+const SUMMARY_NOTE_TEXT =
+  "Los totales se calculan con fórmulas sobre la hoja Movimientos";
 
 function styleHeader(
   sheet: Worksheet,
@@ -41,9 +62,22 @@ function setFormulaMoney(cell: Cell, formula: string, cents: number): void {
   cell.numFmt = MONEY_FORMAT;
 }
 
+function resolveMonthIds(
+  rows: readonly HistoryExportRow[],
+  monthIds?: readonly string[],
+): string[] {
+  if (monthIds && monthIds.length > 0) {
+    return [...monthIds];
+  }
+  const unique = Array.from(new Set(rows.map((r) => r.monthId))).sort();
+  if (unique.length === 0) return [];
+  return listMonthIdsInRange(unique[0], unique[unique.length - 1]);
+}
+
 function addSummarySheet(
   workbook: ExcelJS.Workbook,
   rows: readonly HistoryExportRow[],
+  monthIds?: readonly string[],
 ): void {
   const summary = summarizeHistoryRows(rows);
   const lastRow = Math.max(2, rows.length + 1);
@@ -51,13 +85,21 @@ function addSummarySheet(
     views: [{ state: "frozen", ySplit: 1, topLeftCell: "A2" }],
   });
 
-  sheet.columns = [
-    { header: "Concepto", width: 42 },
-    { header: "Total (S/)", width: 20 },
-    { header: "Notas", width: 54 },
-  ];
+  const columnWidths = [42, 20, 48, 24, 20, 18, 18, 18, 28];
+  sheet.columns = columnWidths.map((width, index) => ({
+    width,
+    header:
+      index === 0
+        ? "Concepto"
+        : index === 1
+          ? "Total (S/)"
+          : index === 2
+            ? "Notas"
+            : undefined,
+  }));
   styleHeader(sheet, 1, 3);
 
+  const monthRange = `Movimientos!$A$2:$A$${lastRow}`;
   const typeRange = `Movimientos!$E$2:$E$${lastRow}`;
   const natureRange = `Movimientos!$F$2:$F$${lastRow}`;
   const categoryRange = `Movimientos!$G$2:$G$${lastRow}`;
@@ -134,12 +176,117 @@ function addSummarySheet(
 
   for (const [label, formula, cents, note] of summaryRows) {
     const row = sheet.addRow([]);
-    setText(row.getCell(1), label);
-    setFormulaMoney(row.getCell(2), formula, cents);
-    setText(row.getCell(3), note);
+    const labelCell = row.getCell(1);
+    const valueCell = row.getCell(2);
+    const noteCell = row.getCell(3);
+    setText(labelCell, label);
+    labelCell.alignment = { vertical: "middle", wrapText: true };
+    setFormulaMoney(valueCell, formula, cents);
+    valueCell.alignment = { vertical: "middle" };
+    setText(noteCell, note);
+    noteCell.alignment = { vertical: "middle", wrapText: true };
+    if (note.length > 42) {
+      row.height = 30;
+    }
   }
 
-  sheet.autoFilter = `A1:C${summaryRows.length + 1}`;
+  // Dos filas de separación debajo del bloque de totales (filas 13 y 14)
+  sheet.addRow([]);
+  sheet.addRow([]);
+
+  const resolvedMonths = resolveMonthIds(rows, monthIds);
+  const monthlyHeaderRow = sheet.addRow([...MONTHLY_HEADERS]);
+  styleHeader(sheet, monthlyHeaderRow.number, MONTHLY_HEADERS.length);
+  monthlyHeaderRow.height = 36;
+
+  const firstMonthRow = monthlyHeaderRow.number + 1;
+
+  for (const monthId of resolvedMonths) {
+    const monthSummary = summarizeHistoryRows(
+      rows.filter((item) => item.monthId === monthId),
+    );
+    const netOwnMinusExpensesCents =
+      monthSummary.ownInflowsCents - monthSummary.totalExpensesCents;
+    const row = sheet.addRow([]);
+    const r = row.number;
+    setText(row.getCell(1), monthId);
+    setFormulaMoney(
+      row.getCell(2),
+      `SUMIFS(${amountRange},${monthRange},$A${r},${typeRange},"Ingreso repartido")`,
+      monthSummary.distributedIncomeCents,
+    );
+    setFormulaMoney(
+      row.getCell(3),
+      `SUMIFS(${amountRange},${monthRange},$A${r},${typeRange},"Aporte directo")`,
+      monthSummary.directSavingsCents,
+    );
+    setFormulaMoney(
+      row.getCell(4),
+      `SUMIFS(${amountRange},${monthRange},$A${r},${typeRange},"Préstamo recibido")`,
+      monthSummary.loanReceiptCents,
+    );
+    setFormulaMoney(
+      row.getCell(5),
+      `SUMIFS(${amountRange},${monthRange},$A${r},${natureRange},"Consumo",${categoryRange},"Necesidad")`,
+      monthSummary.consumptionByCategoryCents.necesidad,
+    );
+    setFormulaMoney(
+      row.getCell(6),
+      `SUMIFS(${amountRange},${monthRange},$A${r},${natureRange},"Consumo",${categoryRange},"Ocio")`,
+      monthSummary.consumptionByCategoryCents.ocio,
+    );
+    setFormulaMoney(
+      row.getCell(7),
+      `SUMIFS(${amountRange},${monthRange},$A${r},${natureRange},"Pago de deuda")`,
+      monthSummary.debtPaymentCents,
+    );
+    setFormulaMoney(
+      row.getCell(8),
+      `SUMIFS(${amountRange},${monthRange},$A${r},${natureRange},"Uso de ahorro")`,
+      monthSummary.savingsUsageCents,
+    );
+    setFormulaMoney(
+      row.getCell(9),
+      `(B${r}+C${r})-(E${r}+F${r}+G${r}+H${r})`,
+      netOwnMinusExpensesCents,
+    );
+  }
+
+  const lastMonthRow = firstMonthRow + resolvedMonths.length - 1;
+  const totalRow = sheet.addRow([]);
+  const totalLabelCell = totalRow.getCell(1);
+  setText(totalLabelCell, "Total");
+  totalLabelCell.font = { bold: true };
+  totalLabelCell.fill = TOTAL_FILL;
+
+  const totalColumns: [number, string, number][] = [
+    [2, "B", summary.distributedIncomeCents],
+    [3, "C", summary.directSavingsCents],
+    [4, "D", summary.loanReceiptCents],
+    [5, "E", summary.consumptionByCategoryCents.necesidad],
+    [6, "F", summary.consumptionByCategoryCents.ocio],
+    [7, "G", summary.debtPaymentCents],
+    [8, "H", summary.savingsUsageCents],
+    [9, "I", summary.ownInflowsCents - summary.totalExpensesCents],
+  ];
+
+  for (const [colIdx, colLetter, cents] of totalColumns) {
+    const cell = totalRow.getCell(colIdx);
+    const formula =
+      resolvedMonths.length > 0
+        ? `SUM(${colLetter}${firstMonthRow}:${colLetter}${lastMonthRow})`
+        : "0";
+    setFormulaMoney(cell, formula, cents);
+    cell.font = { bold: true };
+    cell.fill = TOTAL_FILL;
+  }
+
+  sheet.addRow([]);
+  const noteRow = sheet.addRow([]);
+  const footerNoteCell = noteRow.getCell(1);
+  setText(footerNoteCell, SUMMARY_NOTE_TEXT);
+  footerNoteCell.font = { italic: true, color: { argb: "FF57534E" } };
+  footerNoteCell.alignment = { vertical: "middle", wrapText: true };
 }
 
 function addMovementsSheet(
@@ -182,9 +329,10 @@ function addMovementsSheet(
 
 export async function buildHistoryXlsx(
   rows: readonly HistoryExportRow[],
+  monthIds?: readonly string[],
 ): Promise<Uint8Array> {
   const workbook = new ExcelJS.Workbook();
-  addSummarySheet(workbook, rows);
+  addSummarySheet(workbook, rows, monthIds);
   addMovementsSheet(workbook, rows);
   return new Uint8Array(await workbook.xlsx.writeBuffer());
 }
@@ -201,7 +349,7 @@ export async function exportHistoryXlsx(
     toMonthId,
     timeZone,
   );
-  return buildHistoryXlsx(rows);
+  return buildHistoryXlsx(rows, listMonthIdsInRange(fromMonthId, toMonthId));
 }
 
 export function downloadXlsx(content: Uint8Array, filename: string): void {

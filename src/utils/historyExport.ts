@@ -5,6 +5,7 @@ import {
   formatTime24,
   getMonthId,
   resolveTimeZone,
+  shiftMonthId,
   toDateInputValue,
 } from "@/utils/date";
 import { classifyOutflow } from "@/utils/expenseClassification";
@@ -263,6 +264,23 @@ export function summarizeHistoryRows(
     totalExpensesCents: consumptionCents + savingsUsageCents + debtPaymentCents,
     consumptionByCategoryCents,
   };
+}
+
+/**
+ * Devuelve todos los `YYYY-MM` inclusivos en `[fromMonthId, toMonthId]`.
+ */
+export function listMonthIdsInRange(
+  fromMonthId: string,
+  toMonthId: string,
+): string[] {
+  if (!fromMonthId || !toMonthId || fromMonthId > toMonthId) return [];
+  const result: string[] = [];
+  let cursor = fromMonthId;
+  while (cursor <= toMonthId) {
+    result.push(cursor);
+    cursor = shiftMonthId(cursor, 1);
+  }
+  return result;
 }
 
 export function formatHistoryRowsAsCsv(rows: readonly HistoryExportRow[]): string {
