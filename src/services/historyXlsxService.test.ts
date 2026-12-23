@@ -1,103 +1,308 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it, vi } from "vitest";
 import type { Transaction } from "@/types/transaction";
-import { buildHistoryRows, summarizeHistoryRows } from "@/utils/historyExport";
+import {
+  buildHistoryRows,
+  formatHistoryRowsAsCsv,
+  HISTORY_EXPORT_HEADERS,
+  sanitizeCsvCell,
+  summarizeHistoryRows,
+  type HistoryExportItem,
+} from "@/utils/historyExport";
 
 vi.mock("@/lib/firebase", () => ({ db: null }));
 
 import { buildHistoryXlsx } from "./historyXlsxService";
 
-const registered = new Date(2026, 8, 26, 17, 5);
-const base = {
-  localDate: registered.toISOString(), serverDate: null,
-  transactionDate: "2026-09-26",
-};
+const importedLoanIds = new Set(["loan-imported"]);
 
-const transactions = [
+const items: HistoryExportItem[] = [
   {
-    ...base, type: "income", source: "=SUM(A1:A2)", description: "@nota",
-    amountCents: 10001, distribution: { necesidad: 5000, ocio: 3000, ahorro: 2001 },
+    monthId: "2026-12",
+    tx: {
+      type: "income",
+      source: "Sueldo",
+      transactionDate: "2026-12-31",
+      localDate: "2027-01-01T01:00:00.000Z", // 2026-12-31 20:00 America/Lima
+      serverDate: null,
+      amountCents: 100000,
+      distribution: { necesidad: 50000, ocio: 30000, ahorro: 20000 },
+      description: "=SUM(A1:A2)",
+    },
   },
   {
-    ...base, type: "expense", transactionDate: "2026-09-25",
-    category: "ocio", subcategory: "+1", paymentMethod: "Yape",
-    description: "=HYPERLINK(\"https://example.com\")", amountCents: 2000,
+    monthId: "2026-12",
+    tx: {
+      type: "income",
+      isDirectSavings: true,
+      source: "Aporte directo",
+      transactionDate: "2026-12-12",
+      localDate: "2026-12-12T16:00:00.000Z",
+      serverDate: null,
+      amountCents: 10000,
+      distribution: { necesidad: 0, ocio: 0, ahorro: 10000 },
+      description: "+bonus",
+    },
   },
   {
-    ...base, type: "expense", category: "ocio", subcategory: "Taxi",
-    paymentMethod: "Efectivo", amountCents: 305,
+    monthId: "2026-12",
+    tx: {
+      type: "loan",
+      loanId: "loan-new",
+      lender: "Banco",
+      destinationCategory: "necesidad",
+      transactionDate: "2026-12-10",
+      localDate: "2026-12-10T15:00:00.000Z",
+      serverDate: null,
+      amountCents: 50000,
+      description: "-nota",
+    },
   },
   {
-    ...base, type: "loan", loanId: "loan-1", lender: "Banco",
-    destinationCategory: "necesidad", amountCents: 4001,
+    monthId: "2026-12",
+    tx: {
+      type: "loan",
+      loanId: "loan-imported",
+      lender: "Caja",
+      destinationCategory: "necesidad",
+      transactionDate: "2026-12-09",
+      localDate: "2026-12-09T15:00:00.000Z",
+      serverDate: null,
+      amountCents: 30000,
+      description: "Texto modificado que no debe engañar el filtro",
+    },
   },
-] as Transaction[];
+  {
+    monthId: "2026-12",
+    tx: {
+      type: "expense",
+      category: "ocio",
+      subcategory: "Restaurante",
+      tags: ["cena", "familia"],
+      paymentMethod: "Tarjeta Visa",
+      creditCardId: "card-1",
+      creditCardName: "Visa Oro",
+      transactionDate: "2026-12-15",
+      localDate: "2026-12-15T20:05:00.000Z",
+      serverDate: null,
+      amountCents: 20000,
+      description: "@alerta",
+    },
+  },
+  {
+    monthId: "2026-12",
+    tx: {
+      type: "expense",
+      category: "necesidad",
+      subcategory: "Préstamo Banco",
+      paymentMethod: "Transferencia",
+      loanId: "loan-new",
+      loanPaymentId: "pay-1",
+      transactionDate: "2026-12-18",
+      localDate: "2026-12-18T17:30:00.000Z",
+      serverDate: null,
+      amountCents: 15000,
+      description: "Cuota 1",
+    },
+  },
+];
 
-describe("exportación Excel del historial", () => {
-  it("transforma montos, fechas y textos sin alterar centavos ni signos", () => {
-    const rows = buildHistoryRows(transactions);
-    expect(rows.map((row) => row.amountCents)).toEqual([10001, 2000, 305, 4001]);
-    expect(rows.map((row) => row.amountSoles)).toEqual([100.01, 20, 3.05, 40.01]);
-    expect(rows.map((row) => row.type)).toEqual(["Ingreso", "Egreso", "Egreso", "Ingreso"]);
-    expect(rows[0].operationDate).toBeNull();
-    expect(rows[1].operationDate?.toISOString()).toBe("2026-09-25T00:00:00.000Z");
-    expect(rows[1].recordedDate?.toISOString()).toBe("2026-09-26T00:00:00.000Z");
-    expect(rows[1].recordedTime).toBe("17:05");
-    expect(rows[0].moneyOrigin).toBe("=SUM(A1:A2)");
-    expect(rows[1].subcategory).toBe("+1");
-    expect(rows[1].note).toBe('=HYPERLINK("https://example.com")');
-    expect(summarizeHistoryRows(rows)).toEqual({
-      incomeCents: 14002, expenseCents: 2305, loanReceiptCents: 4001,
-      categoryCents: { necesidad: 0, ocio: 2305, ahorro: 0 },
+describe("exportación Excel y paridad CSV/XLSX (Etapa 1)", () => {
+  it("calcula el resumen con números exactos y excluye préstamos importados por ID", () => {
+    const rows = buildHistoryRows(items, {
+      timeZone: "America/Lima",
+      importedLoanIds,
     });
+    expect(rows).toHaveLength(5);
+
+    const summary = summarizeHistoryRows(rows);
+    expect(summary).toEqual({
+      distributedIncomeCents: 100000, // 1000
+      directSavingsCents: 10000, // 100
+      ownInflowsCents: 110000, // 1100
+      loanReceiptCents: 50000, // 500 (aparte)
+      consumptionCents: 20000, // 200
+      savingsUsageCents: 0,
+      debtPaymentCents: 15000, // 150
+      totalExpensesCents: 35000,
+      consumptionByCategoryCents: {
+        necesidad: 0,
+        ocio: 20000,
+        ahorro: 0,
+      },
+    });
+
+    // Zona horaria: 2027-01-01T01:00:00Z = 2026-12-31 20:00 en America/Lima
+    expect(rows[0].monthId).toBe("2026-12");
+    expect(rows[0].recordedDateStr).toBe("2026-12-31");
+    expect(rows[0].recordedTime).toBe("20:00");
+
+    // Inyección y escape de separador ";" en CSV
+    expect(sanitizeCsvCell("=SUM(A1:A2)")).toBe("'=SUM(A1:A2)");
+    expect(sanitizeCsvCell("+bonus")).toBe("'+bonus");
+    expect(sanitizeCsvCell("-nota")).toBe("'-nota");
+    expect(sanitizeCsvCell("@alerta")).toBe("'@alerta");
+    expect(sanitizeCsvCell("pago; factura")).toBe('"pago; factura"');
+    expect(sanitizeCsvCell('=1+1; "ok"')).toBe('"\'=1+1; ""ok"""');
   });
 
-  it("conserva tipos, formatos, anchos, filtros y fila fija al releer el xlsx", async () => {
-    const bytes = await buildHistoryXlsx(buildHistoryRows(transactions));
+  it("genera XLSX de 2 hojas con fórmulas SUM/SUMIFS + resultado precalculado exacto y paridad con CSV", async () => {
+    const rows = buildHistoryRows(items, {
+      timeZone: "America/Lima",
+      importedLoanIds,
+    });
+    const csv = formatHistoryRowsAsCsv(rows);
+    const bytes = await buildHistoryXlsx(rows);
+
     const readback = new ExcelJS.Workbook();
     await readback.xlsx.load(Buffer.from(bytes) as unknown as ExcelJS.Buffer);
-    expect(readback.worksheets.map((sheet) => sheet.name)).toEqual(["Historial", "Resumen"]);
-    const history = readback.getWorksheet("Historial")!;
+
+    expect(readback.worksheets.map((s) => s.name)).toEqual([
+      "Resumen",
+      "Movimientos",
+    ]);
+
     const summary = readback.getWorksheet("Resumen")!;
-    expect(history.rowCount).toBe(5);
-    expect(history.hasMerges).toBe(false);
+    const movements = readback.getWorksheet("Movimientos")!;
+
+    // Sin celdas combinadas, fila 1 congelada y autofiltro
     expect(summary.hasMerges).toBe(false);
-    expect(history.getCell("A2").value).toBeNull();
-    expect(history.getCell("A3").value).toBeInstanceOf(Date);
-    expect((history.getCell("A3").value as Date).toISOString()).toBe("2026-09-25T00:00:00.000Z");
-    expect(history.getCell("B2").value).toBeInstanceOf(Date);
-    expect(history.getCell("A3").numFmt).toBe("dd/mm/yyyy");
-    expect(history.getCell("B2").numFmt).toBe("dd/mm/yyyy");
-    expect(history.getCell("I2").value).toBe(100.01);
-    expect(history.getCell("I3").value).toBe(20);
-    expect(history.getCell("I2").numFmt).toBe('"S/ "#,##0.00');
-    expect(history.getCell("H2").value).toBe("=SUM(A1:A2)");
-    expect(history.getCell("F3").value).toBe("+1");
-    expect(history.getCell("J3").value).toBe('=HYPERLINK("https://example.com")');
-    expect(history.getCell("H2").type).toBe(ExcelJS.ValueType.String);
-    expect(history.getCell("J3").type).toBe(ExcelJS.ValueType.String);
-    expect(history.getCell("J3").numFmt).toBe("@");
-    expect(history.getRow(1).getCell(1).font.bold).toBe(true);
-    expect(history.getRow(1).getCell(1).fill).toMatchObject({ type: "pattern", pattern: "solid" });
-    expect(history.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
-    expect(history.autoFilter).toBe("A1:J5");
-    expect(history.getColumn(1).width).toBe(22);
-    expect(history.getColumn(10).width).toBe(42);
-    expect(summary.getCell("B5").value).toBe(140.02);
-    expect(summary.getCell("B6").value).toBe(23.05);
-    expect(summary.getCell("B7").value).toBe(40.01);
-    expect(summary.getCell("B11").value).toBe(23.05);
-    expect(summary.getCell("B5").numFmt).toBe('"S/ "#,##0.00');
-    expect(summary.getCell("B5").type).toBe(ExcelJS.ValueType.Number);
-    expect(summary.getCell("A4").font.bold).toBe(true);
-    console.info("XLSX reabierto:", {
-      sheets: readback.worksheets.map((sheet) => sheet.name),
-      dates: [history.getCell("A3").numFmt, history.getCell("B2").numFmt],
-      money: history.getCell("I2").numFmt,
-      text: history.getCell("J3").numFmt,
-      widths: [history.getColumn(1).width, history.getColumn(10).width],
-      frozen: history.views[0], filter: history.autoFilter,
-      summary: { income: summary.getCell("B5").value, expense: summary.getCell("B6").value },
-    });
+    expect(movements.hasMerges).toBe(false);
+    expect(summary.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
+    expect(movements.views[0]).toMatchObject({ state: "frozen", ySplit: 1 });
+    expect(summary.autoFilter).toBe("A1:C12");
+    expect(movements.autoFilter).toBe("A1:M6");
+
+    // Paridad de encabezados y filas entre CSV y XLSX
+    const csvLines = csv.split("\n");
+    expect(csvLines[0]).toBe(HISTORY_EXPORT_HEADERS.join(";"));
+    const xlsxHeaders = Array.from(
+      { length: HISTORY_EXPORT_HEADERS.length },
+      (_, idx) => movements.getRow(1).getCell(idx + 1).value,
+    );
+    expect(xlsxHeaders).toEqual([...HISTORY_EXPORT_HEADERS]);
+    expect(csvLines.length - 1).toBe(movements.rowCount - 1);
+
+    // Paridad fila por fila de montos y clasificación
+    for (let i = 0; i < rows.length; i += 1) {
+      const csvCols = csvLines[i + 1].split(";");
+      const excelRow = movements.getRow(i + 2);
+      expect(csvCols[4]).toBe(excelRow.getCell(5).value); // Tipo
+      expect(csvCols[5]).toBe(excelRow.getCell(6).value); // Naturaleza
+      expect(Number(csvCols[11])).toBe(excelRow.getCell(12).value); // Monto
+    }
+
+    // Etiquetas, vínculo de tarjeta y protección de fórmulas como texto
+    expect(movements.getCell("I5").value).toBe("cena | familia");
+    expect(movements.getCell("K5").value).toBe("Tarjeta Visa Oro");
+    expect(movements.getCell("M2").value).toBe("=SUM(A1:A2)");
+    expect(movements.getCell("M2").type).toBe(ExcelJS.ValueType.String);
+    expect(movements.getCell("M2").numFmt).toBe("@");
+    expect(movements.getCell("M3").value).toBe("+bonus");
+    expect(movements.getCell("M4").value).toBe("-nota");
+    expect(movements.getCell("M5").value).toBe("@alerta");
+
+    // Fecha de registro en America/Lima: 2026-12-31 20:00
+    expect((movements.getCell("C2").value as Date).toISOString()).toBe(
+      "2026-12-31T00:00:00.000Z",
+    );
+    expect(movements.getCell("D2").value).toBe("20:00");
+
+    // Fórmulas vivas + resultados precalculados exactos en Resumen
+    const expectedFormulas: [string, string, number][] = [
+      [
+        "B2",
+        'SUMIFS(Movimientos!$L$2:$L$6,Movimientos!$E$2:$E$6,"Ingreso repartido")',
+        1000,
+      ],
+      [
+        "B3",
+        'SUMIFS(Movimientos!$L$2:$L$6,Movimientos!$E$2:$E$6,"Aporte directo")',
+        100,
+      ],
+      ["B4", "SUM(B2:B3)", 1100],
+      [
+        "B5",
+        'SUMIFS(Movimientos!$L$2:$L$6,Movimientos!$E$2:$E$6,"Préstamo recibido")',
+        500,
+      ],
+      [
+        "B6",
+        'SUMIFS(Movimientos!$L$2:$L$6,Movimientos!$F$2:$F$6,"Consumo")',
+        200,
+      ],
+      [
+        "B7",
+        'SUMIFS(Movimientos!$L$2:$L$6,Movimientos!$F$2:$F$6,"Uso de ahorro")',
+        0,
+      ],
+      [
+        "B8",
+        'SUMIFS(Movimientos!$L$2:$L$6,Movimientos!$F$2:$F$6,"Pago de deuda")',
+        150,
+      ],
+      ["B9", "SUM(B6:B8)", 350],
+      [
+        "B10",
+        'SUMIFS(Movimientos!$L$2:$L$6,Movimientos!$F$2:$F$6,"Consumo",Movimientos!$G$2:$G$6,"Necesidad")',
+        0,
+      ],
+      [
+        "B11",
+        'SUMIFS(Movimientos!$L$2:$L$6,Movimientos!$F$2:$F$6,"Consumo",Movimientos!$G$2:$G$6,"Ocio")',
+        200,
+      ],
+      [
+        "B12",
+        'SUMIFS(Movimientos!$L$2:$L$6,Movimientos!$F$2:$F$6,"Uso de ahorro",Movimientos!$G$2:$G$6,"Ahorro")',
+        0,
+      ],
+    ];
+
+    for (const [address, formula, result] of expectedFormulas) {
+      const cell = summary.getCell(address);
+      expect(cell.formula).toBe(formula);
+      expect(cell.result).toBe(result);
+      expect(cell.numFmt).toBe('"S/ "#,##0.00');
+    }
+
+    // Sin formato condicional ni validaciones de datos
+    const summaryAny = summary as unknown as {
+      conditionalFormattings?: unknown[];
+      dataValidations?: { model?: Record<string, unknown> };
+    };
+    const movementsAny = movements as unknown as {
+      conditionalFormattings?: unknown[];
+      dataValidations?: { model?: Record<string, unknown> };
+    };
+    expect(summaryAny.conditionalFormattings ?? []).toHaveLength(0);
+    expect(movementsAny.conditionalFormattings ?? []).toHaveLength(0);
+    expect(Object.keys(summaryAny.dataValidations?.model ?? {})).toHaveLength(0);
+    expect(Object.keys(movementsAny.dataValidations?.model ?? {})).toHaveLength(0);
+  });
+
+  it("maneja intereses de tarjeta como Consumo en Necesidad con vínculo claro", () => {
+    const interestItems: HistoryExportItem[] = [
+      {
+        monthId: "2026-12",
+        tx: {
+          type: "expense",
+          category: "necesidad",
+          subcategory: "Intereses",
+          paymentMethod: "Tarjeta Visa",
+          creditCardId: "card-1",
+          creditCardName: "Visa Oro",
+          creditCardStatementId: "stmt-1",
+          creditCardChargeKind: "interest-fees",
+          transactionDate: "2026-12-20",
+          localDate: "2026-12-20T15:00:00.000Z",
+          serverDate: null,
+          amountCents: 4500,
+        } as Transaction,
+      },
+    ];
+    const [row] = buildHistoryRows(interestItems, { timeZone: "America/Lima" });
+    expect(row.nature).toBe("Consumo");
+    expect(row.originOrLink).toBe("Intereses y cargos tarjeta Visa Oro");
   });
 });

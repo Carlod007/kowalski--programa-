@@ -240,6 +240,7 @@ export default function History() {
       {user && showExport && (
         <ExportPanel
           userId={user.uid}
+          timeZone={userProfile?.timeZone}
           onClose={() => setShowExport(false)}
         />
       )}
@@ -888,9 +889,11 @@ function groupByDate(transactions: TxWithId[]): {
 
 function ExportPanel({
   userId,
+  timeZone,
   onClose,
 }: {
   userId: string;
+  timeZone?: string | null;
   onClose: () => void;
 }) {
   const [months, setMonths] = useState<string[]>([]);
@@ -923,11 +926,11 @@ function ExportPanel({
     try {
       if (format === "xlsx") {
         const { exportHistoryXlsx, downloadXlsx } = await import("@/services/historyXlsxService");
-        const xlsx = await exportHistoryXlsx(userId, fromMonth, toMonth);
+        const xlsx = await exportHistoryXlsx(userId, fromMonth, toMonth, timeZone);
         const period = fromMonth === toMonth ? fromMonth : `${fromMonth}-a-${toMonth}`;
         downloadXlsx(xlsx, `kowalski-historial-${period}.xlsx`);
       } else {
-        const csv = await buildHistoryCsv(userId, fromMonth, toMonth);
+        const csv = await buildHistoryCsv(userId, fromMonth, toMonth, timeZone);
         downloadCsv(csv, `kowalski_${fromMonth}_a_${toMonth}.csv`);
       }
       onClose();
@@ -998,7 +1001,7 @@ function ExportPanel({
               disabled={exporting || rangeInvalid || !fromMonth || !toMonth}
               className="w-full rounded-lg bg-emerald-700 px-3 py-2.5 text-sm font-medium text-white disabled:opacity-50"
             >
-              {exporting ? "Generando..." : "Exportar Excel (.xlsx)"}
+              {exporting ? "Generando..." : "Excel / Google Sheets (.xlsx), recomendado"}
             </button>
             <button
               type="button"
@@ -1006,7 +1009,7 @@ function ExportPanel({
               disabled={exporting || rangeInvalid || !fromMonth || !toMonth}
               className="w-full rounded-lg border border-stone-300 px-3 py-2.5 text-sm font-medium text-stone-700 disabled:opacity-50"
             >
-              Exportar CSV
+              CSV (datos planos)
             </button>
             <button
               type="button"

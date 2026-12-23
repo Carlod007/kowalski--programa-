@@ -43,6 +43,7 @@ export function resolveTimeZone(timeZone?: string | null): string {
 export function isValidTimeZone(value: unknown): value is string {
   if (typeof value !== "string" || value.trim() === "") return false;
   const candidate = value.trim();
+  if (candidate === "UTC") return true;
   const intl = Intl as typeof Intl & {
     supportedValuesOf?: (key: "timeZone") => string[];
   };
@@ -165,8 +166,17 @@ export function formatDayMonth(dateValue: string): string {
   return `${day}/${month}`;
 }
 
-/** Hora local en formato de 24 horas, sin depender del ciclo del navegador. */
-export function formatTime24(date: Date): string {
+/** Hora en formato de 24 horas (en la zona indicada o local si no se pasa). */
+export function formatTime24(date: Date, timeZone?: string): string {
+  if (timeZone) {
+    const formatted = new Intl.DateTimeFormat("en-GB", {
+      timeZone: resolveTimeZone(timeZone),
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(date);
+    return formatted.startsWith("24:") ? `00:${formatted.slice(3)}` : formatted;
+  }
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
