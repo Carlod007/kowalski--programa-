@@ -23,10 +23,14 @@ dist-ssr
 *.sln
 *.sw?
 .env
+.env.*
+!.env.example
 .firebase/
 
 # Credenciales de Firebase Admin (scripts/ locales, nunca al repo)
 serviceAccountKey*.json
 *-firebase-adminsdk-*.json
+*.pem
+*.key
 # Respaldos locales de reglas de Firestore
 firestore.rules.backup-*.txt
