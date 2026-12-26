@@ -45,7 +45,7 @@
   },
   "allowScripts": {
     "@firebase/util@1.15.1": true,
-    "protobufjs@7.6.4": true
+    "protobufjs": false
   },
   "overrides": {
     "brace-expansion@>=5.0.0 <6.0.0": "5.0.12",
