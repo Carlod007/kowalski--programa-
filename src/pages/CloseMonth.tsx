@@ -1,6 +1,6 @@
 import { useNavigate, useParams } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
-import { getMonthId, shiftMonthId } from "@/utils/date";
+import { getMonthId, now, shiftMonthId } from "@/utils/date";
 import { formatCents } from "@/utils/currency";
 import BackButton from "@/components/BackButton";
 import MonthClosingSummary from "@/components/MonthClosingSummary";
@@ -10,7 +10,7 @@ export default function CloseMonth() {
   const userProfile = useAuthStore((s) => s.userProfile);
   const navigate = useNavigate();
   const { monthId: monthIdParam } = useParams<{ monthId: string }>();
-  const currentMonthId = getMonthId();
+  const currentMonthId = getMonthId(now(), userProfile?.timeZone);
   const viewedMonthId = monthIdParam ?? currentMonthId;
   const canGoForward = viewedMonthId < currentMonthId;
 

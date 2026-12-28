@@ -49,8 +49,6 @@ Kowalski es una PWA de finanzas personales en soles peruanos basada en un presup
 
 ## Pendientes conocidos
 
-- **Proyección del cierre ignora `closingPolicy`:** `src/components/MonthClosingSummary.tsx` fuerza `necesidadSweptToAhorro = 0` y `ocioToNext = 0` cuando `month.closed === false`, sin invocar `applyClosingPolicy`.
-- **Zona horaria omitida en `CloseMonth.tsx`:** llama `getMonthId()` sin pasar `userProfile?.timeZone` (usa `America/Lima` por defecto).
 - **Pantalla de cierre no permite cuadrar `ingreso = gastado + trasladado + ahorro`:** faltan `directSavingsCents`, reparto inicial, `inheritedNecesidadCents`/`inheritedOcioCents`/`carriedDeficitCents`, `movements` (traslados y `closed_month_adjustment`), separación de gasto propio vs. prestado, egresos de Ahorro y el ahorro neto mensual (hoy solo muestra `savingsTotalCents` global actual). También existe un fallback asimétrico cuando un mes cerrado legacy no tiene `remainder`.
 - **Validación manual tras iniciar sesión** en la versión publicada en Hosting.
 - **Tarjetas revolventes:** falta automatizar el cálculo de interés del siguiente ciclo y la generación de un plan de cuotas a partir de la deuda revolvente.
