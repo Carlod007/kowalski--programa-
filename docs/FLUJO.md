@@ -91,25 +91,48 @@ FORMATO DE ENTREGA: si el informe es muy extenso o lleva tablas, guárdalo como 
 ## 6. Cómo publicar (deploy) en PowerShell
 
 Solo publica **después** de que QA diga **APTO**.
+Corre **un comando por línea**. Si cualquiera falla, **detente** y no ejecutes el siguiente.
 Si cambió `firestore.rules`, **las reglas van siempre primero** y **hosting después**.
 
 ```powershell
 # 1. Ir a la carpeta del proyecto
 cd D:\kowalski-(programa)
 
-# 2. Verificar que todo compila y pasa pruebas
-npm test; npm run lint; npm run build
+# 2. Confirmar que estás en Carlos-Dev, limpio y sincronizado con origin/Carlos-Dev
+#    (debe decir: "On branch Carlos-Dev", "up to date with 'origin/Carlos-Dev'" y "nothing to commit, working tree clean")
+git status
 
-# 3. SOLO SI cambió firestore.rules:
-#    a) Primero guarda una copia de respaldo con la fecha de hoy
-$fecha = Get-Date -Format "yyyy-MM-dd"
-Copy-Item firestore.rules "firestore.rules.backup-$fecha.txt"
-#    b) Si quieres guardar las reglas que HOY están en la nube, descárgalas antes
-#       desde Firebase Console -> Firestore -> Reglas y pégalas en un respaldo aparte.
-#    c) Publica las reglas
-firebase deploy --only firestore:rules --project kowalski-pwa
+# 3. Limpiar variables de emulador en esta terminal
+Remove-Item Env:VITE_USE_EMULATOR -ErrorAction SilentlyContinue
+Remove-Item Env:VITE_FAKE_NOW -ErrorAction SilentlyContinue
 
-# 4. Publica la app (Hosting)
+# 4. Comprobar que ningún archivo .env* las defina (no debe mostrar ninguna línea)
+Select-String -Path ".env*" -Pattern "VITE_USE_EMULATOR|VITE_FAKE_NOW"
+
+# 5. Probar y compilar (uno por línea; si uno falla, parar)
+npm test
+npm run lint
+npm run build
+```
+
+### Solo si cambió `firestore.rules` (si NO cambió, salta al paso de Hosting)
+
+1. **Pruebas de emulador en verde (obligatorio):** no publiques reglas si alguna de las 5 suites de emulador falla o no se corrió.
+2. **Respaldo obligatorio de las reglas publicadas (fuera del repo):**
+   - Abre **Firebase Console → proyecto `kowalski-pwa` → Firestore Database → Reglas**.
+   - Copia **todo** el texto de las reglas que **hoy están publicadas** en la nube (no copies tu archivo local `firestore.rules`).
+   - Guárdalo fuera del repo en `D:\informes-kowalski\firestore-rules-publicadas-YYYY-MM-DD.txt` (cambiando `YYYY-MM-DD` por la fecha de hoy).
+3. **Publica las reglas nuevas:**
+   ```powershell
+   firebase deploy --only firestore:rules --project kowalski-pwa
+   ```
+   - Revisa la salida: **NO debe decir `"already up to date"`**. Si lo dice, detente y revisa que guardaste el archivo `firestore.rules` correcto antes de continuar.
+4. **Cómo volver atrás si algo sale mal:**
+   - Abre tu respaldo `D:\informes-kowalski\firestore-rules-publicadas-YYYY-MM-DD.txt`, copia todo, pégalo en **Firebase Console → Firestore Database → Reglas** y pulsa **Publicar**. (También puedes restaurar la versión anterior desde el historial de la pestaña *Reglas* en la consola.)
+
+### Publicar la app (Hosting)
+
+```powershell
 firebase deploy --only hosting --project kowalski-pwa
 ```
 
