@@ -191,6 +191,8 @@ describe("computeClosingReconciliation", () => {
       expect(res.availableOwn.totalCents).toBe(100000);
       expect(res.allocatedOwn.totalCents).toBe(100000);
       expect(res.differenceCents).toBe(0);
+      expect(res.envelopeGaps).toEqual({ necesidadCents: 0, ocioCents: 0 });
+      expect(res.savingsBreakdown.untrackedSavingsCents).toBe(0);
       expect(res.isBalanced).toBe(true);
     }
   });
@@ -228,6 +230,8 @@ describe("computeClosingReconciliation", () => {
     expect(carried.allocatedOwn.netSavingsCents).toBe(2000);
     expect(carried.allocatedOwn.totalCents).toBe(10000);
     expect(carried.differenceCents).toBe(0);
+    expect(carried.envelopeGaps).toEqual({ necesidadCents: 0, ocioCents: 0 });
+    expect(carried.savingsBreakdown.untrackedSavingsCents).toBe(0);
     expect(carried.isBalanced).toBe(true);
 
     // 2) covered_by_savings total
@@ -254,6 +258,8 @@ describe("computeClosingReconciliation", () => {
     expect(coveredFull.allocatedOwn.netSavingsCents).toBe(-8000); // 2000 - 10000
     expect(coveredFull.allocatedOwn.totalCents).toBe(10000);
     expect(coveredFull.differenceCents).toBe(0);
+    expect(coveredFull.envelopeGaps).toEqual({ necesidadCents: 0, ocioCents: 0 });
+    expect(coveredFull.savingsBreakdown.untrackedSavingsCents).toBe(0);
     expect(coveredFull.isBalanced).toBe(true);
 
     // 3) covered_by_savings parcial (6000 cubierto, 4000 sin cubrir)
@@ -280,6 +286,8 @@ describe("computeClosingReconciliation", () => {
     expect(coveredPartial.allocatedOwn.netSavingsCents).toBe(-4000); // 2000 - 6000
     expect(coveredPartial.allocatedOwn.totalCents).toBe(10000);
     expect(coveredPartial.differenceCents).toBe(0);
+    expect(coveredPartial.envelopeGaps).toEqual({ necesidadCents: 0, ocioCents: 0 });
+    expect(coveredPartial.savingsBreakdown.untrackedSavingsCents).toBe(0);
     expect(coveredPartial.isBalanced).toBe(true);
 
     // 4) none (cierre automático tras vencer la gracia)
@@ -304,6 +312,8 @@ describe("computeClosingReconciliation", () => {
     expect(autoNone.allocatedOwn.netSavingsCents).toBe(2000);
     expect(autoNone.allocatedOwn.totalCents).toBe(10000);
     expect(autoNone.differenceCents).toBe(0);
+    expect(autoNone.envelopeGaps).toEqual({ necesidadCents: 0, ocioCents: 0 });
+    expect(autoNone.savingsBreakdown.untrackedSavingsCents).toBe(0);
     expect(autoNone.isBalanced).toBe(true);
   });
 
@@ -386,7 +396,7 @@ describe("computeClosingReconciliation", () => {
       spentCents: { necesidad: 40000, ocio: 20000 }, // nec propio: 30000, loan: 10000; ocio propio: 16000, loan: 4000
       borrowedCapsCents: { necesidad: 20000, ocio: 10000 },
       loanFundedSpentCents: { necesidad: 10000, ocio: 4000 },
-      ahorroContributedCents: 20000,
+      ahorroContributedCents: 18000, // F3: 20000 - 2000 (closed_month_adjustment en Ahorro)
       closed: true,
       remainder: {
         ocioToAhorroCents: 19000, // ocio propio: 35000 - 16000 = 19000
@@ -420,6 +430,7 @@ describe("computeClosingReconciliation", () => {
     expect(res.allocatedOwn.netSavingsCents).toBe(30000);
     expect(res.allocatedOwn.totalCents).toBe(115000);
     expect(res.differenceCents).toBe(0);
+    expect(res.savingsBreakdown.untrackedSavingsCents).toBe(0);
     expect(res.isBalanced).toBe(true);
     expect(res.envelopeGaps).toEqual({ necesidadCents: 0, ocioCents: 0 });
     expect(res.transfers).toMatchObject({
@@ -539,5 +550,129 @@ describe("computeClosingReconciliation", () => {
     expect(badDecimal.missingDataReasons).toContain("invalid_month_amounts");
     expect(Object.is(badDecimal.initialSplit?.necesidad, -0)).toBe(false);
     expect(badDecimal.differenceCents).toBeNull();
+  });
+
+  it("exige envelopeGaps en 0 incluso si dos brechas se compensan y dejan differenceCents en 0", () => {
+    const res = computeClosingReconciliation({
+      month: makeMonth({
+        closed: true,
+        capsCents: { necesidad: 55000, ocio: 25000 }, // +5000 en Nec, -5000 en Ocio => suma igual a 80000
+        spentCents: { necesidad: 20000, ocio: 10000 },
+        ahorroContributedCents: 20000,
+        remainder: {
+          ocioToAhorroCents: 15000,
+          necesidadToNextMonthCents: 35000,
+          netDeficitCents: 0,
+        },
+      }),
+      initialSplit: { necesidad: 50000, ocio: 30000, ahorro: 20000 },
+      movements: [],
+      expenses: [],
+    });
+
+    expect(res.differenceCents).toBe(0);
+    expect(res.savingsBreakdown.untrackedSavingsCents).toBe(0);
+    expect(res.envelopeGaps).toEqual({ necesidadCents: 5000, ocioCents: -5000 });
+    expect(res.isBalanced).toBe(false);
+  });
+
+  it("devuelve invalid_movements ante combinaciones origen/destino no reconocidas", () => {
+    const invalidMovements: Movement[] = [
+      makeTransfer("ahorro", "ahorro", 1000),
+      makeTransfer("necesidad", "necesidad", 500),
+      {
+        ...makeTransfer("necesidad", "ahorro", 1000),
+        origin: "otro" as Movement["origin"],
+      },
+    ];
+
+    for (const movement of invalidMovements) {
+      const res = computeClosingReconciliation({
+        month: makeMonth({ closed: false }),
+        initialSplit: { necesidad: 50000, ocio: 30000, ahorro: 20000 },
+        movements: [movement],
+        expenses: [],
+      });
+      expect(res.missingDataReasons).toContain("invalid_movements");
+      expect(res.transfers).toBeNull();
+      expect(res.closedAdjustments).toBeNull();
+      expect(res.isBalanced).toBe(false);
+    }
+  });
+
+  it("cuadra traslados Necesidad↔Ocio de montos distintos sin brechas ni impacto en Ahorro", () => {
+    // Net: Nec -2000 (50000 - 3000 + 1000 = 48000), Ocio +2000 (30000 + 3000 - 1000 = 32000)
+    const res = computeClosingReconciliation({
+      month: makeMonth({
+        closed: true,
+        capsCents: { necesidad: 48000, ocio: 32000 },
+        spentCents: { necesidad: 20000, ocio: 10000 },
+        ahorroContributedCents: 20000,
+        remainder: {
+          ocioToAhorroCents: 22000,
+          necesidadToNextMonthCents: 28000,
+          netDeficitCents: 0,
+        },
+      }),
+      initialSplit: { necesidad: 50000, ocio: 30000, ahorro: 20000 },
+      movements: [
+        makeTransfer("necesidad", "ocio", 3000),
+        makeTransfer("ocio", "necesidad", 1000),
+      ],
+      expenses: [],
+    });
+
+    expect(res.transfers).toMatchObject({
+      necesidadToOcioCents: 3000,
+      ocioToNecesidadCents: 1000,
+      toAhorroTotalCents: 0,
+      fromAhorroTotalCents: 0,
+    });
+    expect(res.envelopeGaps).toEqual({ necesidadCents: 0, ocioCents: 0 });
+    expect(res.savingsBreakdown.untrackedSavingsCents).toBe(0);
+    expect(res.allocatedOwn.netSavingsCents).toBe(42000); // 20000 + 22000
+    expect(res.differenceCents).toBe(0);
+    expect(res.isBalanced).toBe(true);
+  });
+
+  it("cuadra traslados Necesidad→Ahorro y Ocio→Ahorro con envelopeGaps y untracked en 0", () => {
+    // Nec: 50000 - 4000 = 46000; Ocio: 30000 - 2500 = 27500; Ahorro contribuido: 20000 + 4000 + 2500 = 26500
+    const res = computeClosingReconciliation({
+      month: makeMonth({
+        closed: true,
+        capsCents: { necesidad: 46000, ocio: 27500 },
+        spentCents: { necesidad: 20000, ocio: 10000 },
+        ahorroContributedCents: 26500,
+        remainder: {
+          ocioToAhorroCents: 17500,
+          necesidadToNextMonthCents: 26000,
+          netDeficitCents: 0,
+        },
+      }),
+      initialSplit: { necesidad: 50000, ocio: 30000, ahorro: 20000 },
+      movements: [
+        makeTransfer("necesidad", "ahorro", 4000),
+        makeTransfer("ocio", "ahorro", 2500),
+      ],
+      expenses: [],
+    });
+
+    expect(res.transfers).toMatchObject({
+      toAhorroFromNecesidadCents: 4000,
+      toAhorroFromOcioCents: 2500,
+      toAhorroTotalCents: 6500,
+      fromAhorroTotalCents: 0,
+    });
+    expect(res.savingsBreakdown).toMatchObject({
+      movedToAhorroCents: 6500,
+      movedOutOfAhorroCents: 0,
+      untrackedSavingsCents: 0,
+      netSavingsCents: 44000, // 20000 + 6500 + 17500
+    });
+    expect(res.envelopeGaps).toEqual({ necesidadCents: 0, ocioCents: 0 });
+    expect(res.availableOwn.totalCents).toBe(100000);
+    expect(res.allocatedOwn.totalCents).toBe(100000);
+    expect(res.differenceCents).toBe(0);
+    expect(res.isBalanced).toBe(true);
   });
 });

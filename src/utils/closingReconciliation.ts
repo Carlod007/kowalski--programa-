@@ -144,7 +144,7 @@ export type ClosingReconciliation = {
   borrowed: ClosingBorrowedReconciliation;
   /** Diferencia del cuadre propio (availableOwn.totalCents - allocatedOwn.totalCents). */
   differenceCents: number | null;
-  /** true únicamente cuando differenceCents === 0 (nunca cuando es null). */
+  /** true únicamente cuando differenceCents, ambas envelopeGaps y untrackedSavingsCents son 0 (null nunca cuenta como 0). */
   isBalanced: boolean;
   /** Motivos por los que algún dato no pudo determinarse. */
   missingDataReasons: ClosingMissingDataReason[];
@@ -251,6 +251,8 @@ function parseMovements(movements: Movement[] | null):
       transfers.necesidadToOcioCents += amt;
     } else if (m.origin === "ocio" && m.destination === "necesidad") {
       transfers.ocioToNecesidadCents += amt;
+    } else {
+      return { status: "invalid" };
     }
   }
 
@@ -667,6 +669,16 @@ export function computeClosingReconciliation(
       ? toIntCents(borrowedTotalAvailableCents - borrowedTotalAllocatedCents)
       : null;
 
+  const untrackedSavingsCents = canUseSavingsMetrics
+    ? metrics.untrackedCents
+    : null;
+
+  const isBalanced =
+    differenceCents === 0 &&
+    envelopeGaps.necesidadCents === 0 &&
+    envelopeGaps.ocioCents === 0 &&
+    untrackedSavingsCents === 0;
+
   return {
     isProjection,
     initialSplit: splitParsed.value,
@@ -711,9 +723,7 @@ export function computeClosingReconciliation(
       ahorroExpensesCents,
       coveredBySavingsCents,
       closedAdjustmentsAhorroCents: closedAdjAhorroCents,
-      untrackedSavingsCents: canUseSavingsMetrics
-        ? metrics.untrackedCents
-        : null,
+      untrackedSavingsCents,
       netSavingsCents,
     },
     transfers: movementsParsed.status === "ok" ? movementsParsed.transfers : null,
@@ -737,7 +747,7 @@ export function computeClosingReconciliation(
       isBalanced: borrowedDifferenceCents === 0,
     },
     differenceCents,
-    isBalanced: differenceCents === 0,
+    isBalanced,
     missingDataReasons,
   };
 }
