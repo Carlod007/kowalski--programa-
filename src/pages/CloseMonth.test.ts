@@ -1,8 +1,21 @@
-import { createElement, type ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
+import { createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { User } from "@/types/user";
+import type { ClosingPolicy, User } from "@/types/user";
+
+// Harness mínimo de hooks para detectar regresiones de estado retenido (sin jsdom):
+// conserva los slots de useState entre renders del mismo montaje.
+const hookState = {
+  slots: [] as unknown[],
+  cursor: 0,
+  resetMount() {
+    this.slots = [];
+    this.cursor = 0;
+  },
+  nextRender() {
+    this.cursor = 0;
+  },
+};
 
 const authState: {
   user: { uid: string } | null;
@@ -12,45 +25,99 @@ const authState: {
   userProfile: null,
 };
 
-let capturedMonthId: string | null = null;
+let routeMonthIdParam: string | undefined;
+const navigateMock = vi.fn();
+
+vi.mock("react", async () => {
+  const actual = await vi.importActual<typeof import("react")>("react");
+  return {
+    ...actual,
+    useState: (initial: unknown) => {
+      const idx = hookState.cursor++;
+      if (!(idx in hookState.slots)) {
+        hookState.slots[idx] =
+          typeof initial === "function"
+            ? (initial as () => unknown)()
+            : initial;
+      }
+      const setState = (next: unknown) => {
+        hookState.slots[idx] =
+          typeof next === "function"
+            ? (next as (prev: unknown) => unknown)(hookState.slots[idx])
+            : next;
+      };
+      return [hookState.slots[idx], setState];
+    },
+  };
+});
+
+vi.mock("react-router-dom", async () => {
+  const actual =
+    await vi.importActual<typeof import("react-router-dom")>("react-router-dom");
+  return {
+    ...actual,
+    useNavigate: () => navigateMock,
+    useParams: () => ({ monthId: routeMonthIdParam }),
+  };
+});
 
 vi.mock("@/lib/firebase", () => ({ db: {} }));
 vi.mock("@/store/authStore", () => ({
   useAuthStore: (selector: (s: typeof authState) => unknown) =>
     selector(authState),
 }));
+
+const { MockMonthClosingSummary } = vi.hoisted(() => ({
+  MockMonthClosingSummary: () => null,
+}));
 vi.mock("@/components/MonthClosingSummary", () => ({
-  default: ({ monthId, children }: { monthId: string; children?: ReactNode }) => {
-    capturedMonthId = monthId;
-    return createElement("div", { "data-month-id": monthId }, children);
-  },
+  default: MockMonthClosingSummary,
 }));
 
 import CloseMonth from "./CloseMonth";
 
-function renderCloseMonth(initialEntry: string) {
-  capturedMonthId = null;
-  return renderToStaticMarkup(
-    createElement(
-      MemoryRouter,
-      { initialEntries: [initialEntry] },
-      createElement(
-        Routes,
-        null,
-        createElement(Route, {
-          path: "/close-month",
-          element: createElement(CloseMonth),
-        }),
-        createElement(Route, {
-          path: "/close-month/:monthId",
-          element: createElement(CloseMonth),
-        }),
-      ),
-    ),
-  );
+type AnyElement = ReactElement<Record<string, unknown>>;
+
+function findElement(
+  node: ReactNode,
+  predicate: (el: AnyElement) => boolean,
+): AnyElement | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElement(child, predicate);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isValidElement(node)) return null;
+  const el = node as AnyElement;
+  if (predicate(el)) return el;
+  return findElement(el.props.children as ReactNode, predicate);
 }
 
-describe("CloseMonth - zona horaria del perfil", () => {
+function inspectCloseMonth(mount = false) {
+  if (mount) {
+    hookState.resetMount();
+  } else {
+    hookState.nextRender();
+  }
+  const tree = CloseMonth();
+  const summaryEl = findElement(
+    tree,
+    (el) => el.type === MockMonthClosingSummary,
+  );
+  const prevButton = findElement(
+    tree,
+    (el) => el.type === "button" && el.props["aria-label"] === "Mes anterior",
+  );
+  const nextButton = findElement(
+    tree,
+    (el) => el.type === "button" && el.props["aria-label"] === "Mes siguiente",
+  );
+  return { summaryEl, prevButton, nextButton };
+}
+
+describe("CloseMonth - zona horaria, closingPolicy e historial", () => {
   beforeEach(() => {
     // 2026-12-01 01:30 UTC:
     // - America/Lima (UTC-5, default) => 2026-11-30 20:30 => 2026-11
@@ -59,6 +126,8 @@ describe("CloseMonth - zona horaria del perfil", () => {
     vi.setSystemTime(new Date("2026-12-01T01:30:00.000Z"));
     authState.user = { uid: "u1" };
     authState.userProfile = null;
+    routeMonthIdParam = undefined;
+    navigateMock.mockReset();
   });
 
   afterEach(() => {
@@ -67,39 +136,98 @@ describe("CloseMonth - zona horaria del perfil", () => {
 
   it("usa userProfile.timeZone cuando la fecha cae en distinto mes que America/Lima", () => {
     authState.userProfile = { timeZone: "Europe/Madrid", savingsTotalCents: 0 };
-    const html = renderCloseMonth("/close-month");
+    const { summaryEl } = inspectCloseMonth(true);
 
-    expect(capturedMonthId).toBe("2026-12");
-    expect(html).toContain('data-month-id="2026-12"');
+    expect(summaryEl?.props.monthId).toBe("2026-12");
+    expect(summaryEl?.key).toBe("u1:2026-12");
   });
 
-  it("actualiza el mes actual si el perfil carga después del primer render", () => {
+  it("actualiza monthId y key conservando el estado del mismo montaje si el perfil carga después", () => {
     // Primer render sin perfil todavía: cae al default America/Lima (2026-11)
     authState.userProfile = null;
-    renderCloseMonth("/close-month");
-    expect(capturedMonthId).toBe("2026-11");
+    const first = inspectCloseMonth(true);
+    expect(first.summaryEl?.props.monthId).toBe("2026-11");
+    expect(first.summaryEl?.key).toBe("u1:2026-11");
 
-    // Segundo render cuando llega userProfile con Europe/Madrid (2026-12)
+    // Re-render del MISMO montaje (mismos slots de useState) cuando llega userProfile
     authState.userProfile = { timeZone: "Europe/Madrid", savingsTotalCents: 0 };
-    renderCloseMonth("/close-month");
-    expect(capturedMonthId).toBe("2026-12");
+    const second = inspectCloseMonth(false);
+    expect(second.summaryEl?.props.monthId).toBe("2026-12");
+    expect(second.summaryEl?.key).toBe("u1:2026-12");
+  });
+
+  it("reenvía userProfile.closingPolicy a MonthClosingSummary", () => {
+    const policy: ClosingPolicy = {
+      necesidadSurplus: "rollover_capped",
+      necesidadRolloverCapCents: 15000,
+      ocioSurplus: "rollover_all",
+    };
+    authState.userProfile = {
+      timeZone: "Europe/Madrid",
+      closingPolicy: policy,
+      savingsTotalCents: 0,
+    };
+
+    const { summaryEl } = inspectCloseMonth(true);
+    expect(summaryEl?.props.closingPolicy).toEqual(policy);
   });
 
   it("habilita el botón 'Mes siguiente' al ver el mes previo según userProfile.timeZone", () => {
+    routeMonthIdParam = "2026-11";
     authState.userProfile = { timeZone: "Europe/Madrid", savingsTotalCents: 0 };
-    const html = renderCloseMonth("/close-month/2026-11");
+    const { nextButton } = inspectCloseMonth(true);
 
-    const nextButton = html.match(/<button[^>]*aria-label="Mes siguiente"[^>]*>/)?.[0];
-    expect(nextButton).toBeDefined();
-    expect(nextButton).not.toMatch(/\sdisabled(?:=|\s|>)/);
+    expect(nextButton).not.toBeNull();
+    expect(nextButton?.props.disabled).toBe(false);
   });
 
   it("mantiene America/Lima cuando el perfil no define timeZone o no ha cargado", () => {
-    authState.userProfile = { savingsTotalCents: 0 };
-    const html = renderCloseMonth("/close-month/2026-11");
+    authState.userProfile = null;
+    const withoutProfile = inspectCloseMonth(true);
+    expect(withoutProfile.summaryEl?.props.monthId).toBe("2026-11");
+    expect(withoutProfile.nextButton?.props.disabled).toBe(true);
 
-    expect(capturedMonthId).toBe("2026-11");
-    const nextButton = html.match(/<button[^>]*aria-label="Mes siguiente"[^>]*>/)?.[0];
-    expect(nextButton).toMatch(/\sdisabled(?:=|\s|>)/);
+    authState.userProfile = { savingsTotalCents: 0 };
+    const withoutTz = inspectCloseMonth(false);
+    expect(withoutTz.summaryEl?.props.monthId).toBe("2026-11");
+    expect(withoutTz.nextButton?.props.disabled).toBe(true);
+  });
+
+  it("cambia de mes con replace: true para no acumular entradas y permitir Volver directo a Ajustes", async () => {
+    routeMonthIdParam = "2026-11";
+    authState.userProfile = { timeZone: "Europe/Madrid", savingsTotalCents: 0 };
+    const { prevButton, nextButton } = inspectCloseMonth(true);
+
+    (prevButton?.props.onClick as () => void)();
+    expect(navigateMock).toHaveBeenLastCalledWith("/close-month/2026-10", {
+      replace: true,
+    });
+
+    (nextButton?.props.onClick as () => void)();
+    expect(navigateMock).toHaveBeenLastCalledWith("/close-month/2026-12", {
+      replace: true,
+    });
+
+    // Verifica el flujo real de historial con React Router desde /settings
+    const router = createMemoryRouter(
+      [
+        { path: "/settings", element: null },
+        { path: "/close-month", element: null },
+        { path: "/close-month/:monthId", element: null },
+      ],
+      {
+        initialEntries: ["/settings", "/close-month"],
+        initialIndex: 1,
+      },
+    );
+
+    await router.navigate("/close-month/2026-11", { replace: true });
+    await router.navigate("/close-month/2026-10", { replace: true });
+    await router.navigate("/close-month/2026-09", { replace: true });
+    expect(router.state.location.pathname).toBe("/close-month/2026-09");
+    expect(router.state.historyAction).toBe("REPLACE");
+
+    await router.navigate(-1);
+    expect(router.state.location.pathname).toBe("/settings");
   });
 });

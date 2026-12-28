@@ -15,7 +15,9 @@ export default function CloseMonth() {
   const canGoForward = viewedMonthId < currentMonthId;
 
   function goTo(delta: number) {
-    navigate(`/close-month/${shiftMonthId(viewedMonthId, delta)}`);
+    navigate(`/close-month/${shiftMonthId(viewedMonthId, delta)}`, {
+      replace: true,
+    });
   }
 
   return (

@@ -182,6 +182,12 @@ describe("exportación Excel y paridad CSV/XLSX (Etapa 1)", () => {
     expect(summary.getColumn(3).width).toBeGreaterThanOrEqual(48);
     expect(summary.getCell("C5").alignment?.wrapText).toBe(true);
     expect(summary.getCell("A5").value).toBe("Préstamos recibidos (no es ingreso)");
+    expect(summary.getCell("C2").value).toBe(
+      "Se reparte en tus sobres según tus porcentajes",
+    );
+    expect(summary.getCell("C5").value).toBe(
+      "No es ingreso: se devuelve. No incluye préstamos que ya tenías antes",
+    );
 
     // Paridad de encabezados y filas entre CSV y XLSX
     const csvLines = csv.split("\n");
@@ -752,9 +758,13 @@ describe("exportación Excel Etapa 2: Presupuesto vs Real y Matriz Anual", () =>
     expect(String(budget.getCell("P7").value)).toContain("Mes legacy");
     expect(String(budget.getCell("P7").value)).toContain("inheritedOcioCents");
 
-    // Nota de conciliación dentro de Presupuesto vs Real
-    expect(String(budget.getCell("A9").value)).toContain("Conciliación con Movimientos");
-    expect(String(budget.getCell("A9").value)).toContain("Consumo + Pagos de deuda");
+    // Notas al pie en lenguaje simple dentro de Presupuesto vs Real
+    const reconNote = String(budget.getCell("A9").value);
+    const derivedNote = String(budget.getCell("A10").value);
+    expect(reconNote).toContain("Conciliación con Movimientos");
+    expect(reconNote).toContain("Consumo + Pagos de deuda");
+    expect(reconNote).not.toMatch(/spentCents|legacy|derivada/i);
+    expect(derivedNote).not.toMatch(/spentCents|legacy|derivada/i);
 
     // --- Matriz Anual ---
     // Columnas: A Sobre, B Subcategoría, C 2026-10, D 2026-11, E 2026-12, F Total del rango (S/), G % del total

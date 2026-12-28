@@ -24,6 +24,7 @@ export type MonthSavingsMetrics = {
   ahorroExpensesCents: number;
   closingOcioToAhorroCents: number;
   closingNecesidadToAhorroCents?: number;
+  closingDeficitCoveredCents: number;
   untrackedCents: number;
   isUntrackedDeterminable: boolean;
   /** Déficit pendiente en Necesidad u Ocio (ownedCap - ownedSpent < 0 en alguno o netDeficitCents > 0) */
@@ -33,6 +34,9 @@ export type MonthSavingsMetrics = {
 
 export const SAVINGS_DEFICIT_WARNING_COPY =
   "Este mes gastaste más de lo que ingresó; el ahorro mostrado no refleja ese déficit";
+
+export const SAVINGS_PARTIAL_DEFICIT_WARNING_COPY =
+  "Este mes gastaste más de lo que ingresó; parte del déficit quedó sin cubrir y no se refleja en el ahorro";
 
 export type ComputeMonthSavingsMetricsInput = {
   month: Pick<
@@ -121,10 +125,6 @@ export function computeMonthSavingsMetrics(
   } = input;
 
   const directSavingsCents = month.directSavingsCents ?? 0;
-  const hasEnvelopeDeficit = hasMonthEnvelopeDeficit(month);
-  const envelopeDeficitWarning = hasEnvelopeDeficit
-    ? SAVINGS_DEFICIT_WARNING_COPY
-    : null;
 
   const movedToAhorroCents = (movements ?? []).reduce((sum, m) => {
     if (m.kind === "closed_month_adjustment") {
@@ -167,6 +167,36 @@ export function computeMonthSavingsMetrics(
   const closingDeficitCoveredCents = isClosingCoveredDeterminable
     ? toIntCents(closingCoveredRaw)
     : 0;
+
+  const baseHasEnvelopeDeficit = hasMonthEnvelopeDeficit(month);
+  let hasEnvelopeDeficit = baseHasEnvelopeDeficit;
+  let envelopeDeficitWarning: string | null = baseHasEnvelopeDeficit
+    ? SAVINGS_DEFICIT_WARNING_COPY
+    : null;
+
+  if (
+    month.closed &&
+    month.remainder?.deficitResolution === "covered_by_savings" &&
+    isClosingCoveredDeterminable
+  ) {
+    const netDeficit =
+      month.remainder.netDeficitCents ??
+      getMonthRemainders(month).netDeficitCents;
+    const uncoveredDeficit =
+      month.remainder.uncoveredDeficitCents ??
+      Math.max(0, netDeficit - closingDeficitCoveredCents);
+    if (
+      netDeficit > 0 &&
+      uncoveredDeficit === 0 &&
+      closingDeficitCoveredCents >= netDeficit
+    ) {
+      hasEnvelopeDeficit = false;
+      envelopeDeficitWarning = null;
+    } else if (netDeficit > 0 && closingDeficitCoveredCents > 0) {
+      hasEnvelopeDeficit = true;
+      envelopeDeficitWarning = SAVINGS_PARTIAL_DEFICIT_WARNING_COPY;
+    }
+  }
 
   // Diferencia entre ahorroContributedCents y las entradas conocidas del mes.
   // - Documentos anteriores a F3 no decrementaban ahorroContributedCents al
@@ -228,6 +258,7 @@ export function computeMonthSavingsMetrics(
       ahorroExpensesCents,
       closingOcioToAhorroCents,
       closingNecesidadToAhorroCents,
+      closingDeficitCoveredCents,
       untrackedCents,
       isUntrackedDeterminable,
       hasEnvelopeDeficit,
@@ -274,6 +305,7 @@ export function computeMonthSavingsMetrics(
     ahorroExpensesCents,
     closingOcioToAhorroCents,
     closingNecesidadToAhorroCents,
+    closingDeficitCoveredCents,
     untrackedCents,
     isUntrackedDeterminable,
     hasEnvelopeDeficit,

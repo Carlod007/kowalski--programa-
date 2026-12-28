@@ -29,6 +29,7 @@ export type AhorroBreakdown = {
   ahorroExpensesCents: number;
   closingOcioToAhorroCents: number;
   closingNecesidadToAhorroCents: number;
+  closingDeficitCoveredCents: number;
   untrackedCents: number;
   isUntrackedDeterminable: boolean;
   inflowsCents: number | null;
@@ -152,6 +153,7 @@ export function useAhorroBreakdown(
     ahorroExpensesCents: metrics.ahorroExpensesCents,
     closingOcioToAhorroCents: metrics.closingOcioToAhorroCents,
     closingNecesidadToAhorroCents: metrics.closingNecesidadToAhorroCents ?? 0,
+    closingDeficitCoveredCents: metrics.closingDeficitCoveredCents,
     untrackedCents: metrics.untrackedCents,
     isUntrackedDeterminable: metrics.isUntrackedDeterminable,
     inflowsCents: metrics.inflowsCents,

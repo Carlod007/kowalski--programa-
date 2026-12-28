@@ -53,9 +53,9 @@ const MONTHLY_HEADERS = [
 const SUMMARY_NOTE_TEXT =
   "Los totales se calculan con fórmulas sobre la hoja Movimientos";
 const BUDGET_RECONCILIATION_NOTE =
-  "Conciliación con Movimientos: Gastado total (Gastado propio + Gastado prestado = spentCents) equivale a Consumo + Pagos de deuda desde Necesidad y Ocio. Los egresos de Uso de ahorro y los pagos de tarjeta no entran en spentCents.";
+  "Conciliación con Movimientos: el gasto total de cada sobre (lo pagado con tu dinero más lo pagado con préstamos) equivale a Consumo + Pagos de deuda hechos desde Necesidad y Ocio. Lo gastado desde Ahorro y los pagos de tarjeta no vuelven a contarse en estos sobres.";
 const BUDGET_DERIVED_NOTE =
-  "La columna 'Traslados y ajustes netos (derivada)' se calcula como Tope propio − Reparto de ingresos − Heredado y agrupa traslados de sobrante, ajustes de mes cerrado o herencias legacy sin campo separado.";
+  "La columna 'Traslados y ajustes netos' se calcula como Tope propio − Reparto de ingresos − Heredado. Resume movimientos entre sobres, ajustes de meses cerrados o saldos heredados de meses antiguos que no tenían un campo propio.";
 const MATRIX_NOTE_TEXT =
   "Incluye únicamente Consumo (propio, con préstamo, compras con tarjeta e intereses). Excluye pagos de deuda y uso de ahorro.";
 
@@ -158,7 +158,7 @@ function addSummarySheet(
       "Ingresos repartidos",
       `SUMIFS(${amountRange},${typeRange},"Ingreso repartido")`,
       summary.distributedIncomeCents,
-      "Base de los porcentajes 50/30/20",
+      "Se reparte en tus sobres según tus porcentajes",
     ],
     [
       "Aportes directos a Ahorro",
@@ -176,7 +176,7 @@ function addSummarySheet(
       "Préstamos recibidos (no es ingreso)",
       `SUMIFS(${amountRange},${typeRange},"Préstamo recibido")`,
       summary.loanReceiptCents,
-      "Financiamiento separado; excluye préstamos anteriores importados",
+      "No es ingreso: se devuelve. No incluye préstamos que ya tenías antes",
     ],
     [
       "Consumo",

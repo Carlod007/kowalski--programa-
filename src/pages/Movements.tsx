@@ -115,6 +115,7 @@ function MovementsContent({
     ahorroExpensesCents,
     closingOcioToAhorroCents,
     closingNecesidadToAhorroCents,
+    closingDeficitCoveredCents,
     untrackedCents,
     isUntrackedDeterminable,
     inflowsCents,
@@ -274,6 +275,16 @@ function MovementsContent({
                   </span>
                   <span className="font-medium text-red-600">
                     -{formatCents(ahorroExpensesCents)}
+                  </span>
+                </div>
+              )}
+              {month.closed && closingDeficitCoveredCents > 0 && (
+                <div className="flex items-center justify-between">
+                  <span className="text-stone-600">
+                    Déficit cubierto con ahorro al cierre
+                  </span>
+                  <span className="font-medium text-red-600">
+                    -{formatCents(closingDeficitCoveredCents)}
                   </span>
                 </div>
               )}

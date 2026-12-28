@@ -3,6 +3,7 @@ import { Timestamp } from "firebase/firestore";
 import {
   computeMonthSavingsMetrics,
   SAVINGS_DEFICIT_WARNING_COPY,
+  SAVINGS_PARTIAL_DEFICIT_WARNING_COPY,
 } from "./savingsMetrics";
 import { getMonthlySavingsNet } from "./monthlySavings";
 import type { Month } from "../types/month";
@@ -214,14 +215,21 @@ describe("computeMonthSavingsMetrics", () => {
 
     expect(metrics.inflowsCents).toBe(20000);
     expect(metrics.outflowsCents).toBe(12000);
+    expect(metrics.closingDeficitCoveredCents).toBe(12000);
     expect(metrics.netFlowCents).toBe(8000);
     expect(metrics.netWithoutDirectCents).toBe(8000);
     expect(metrics.effectiveSavingsRatePct).toBe("8.0");
+    // Cobertura parcial: el aviso debe indicar que solo parte quedó sin cubrir
+    expect(metrics.hasEnvelopeDeficit).toBe(true);
+    expect(metrics.envelopeDeficitWarning).toBe(
+      SAVINGS_PARTIAL_DEFICIT_WARNING_COPY,
+    );
+    expect(metrics.envelopeDeficitWarning).not.toBe(SAVINGS_DEFICIT_WARNING_COPY);
     expect(
       getMonthlySavingsNet(closedDeficitMonth, [], [], 20000, true),
     ).toBe(8000);
 
-    // Cobertura parcial igual al aporte del mes: neto = 0 (nunca -0)
+    // Cobertura total igual al aporte del mes: neto = 0 (nunca -0) y sin aviso contradictorio
     const zeroNetMonth = makeBaseMonth({
       closed: true,
       capsCents: { necesidad: 50000, ocio: 30000 },
@@ -245,8 +253,11 @@ describe("computeMonthSavingsMetrics", () => {
     });
     expect(Object.is(zeroMetrics.outflowsCents, -0)).toBe(false);
     expect(Object.is(zeroMetrics.netFlowCents, -0)).toBe(false);
+    expect(zeroMetrics.closingDeficitCoveredCents).toBe(20000);
     expect(zeroMetrics.netFlowCents).toBe(0);
     expect(zeroMetrics.effectiveSavingsRatePct).toBe("0.0");
+    expect(zeroMetrics.hasEnvelopeDeficit).toBe(false);
+    expect(zeroMetrics.envelopeDeficitWarning).toBeNull();
 
     // Mes cerrado sin coveredBySavingsCents mantiene exactamente el mismo resultado
     const withoutCovered = makeBaseMonth({
