@@ -2,11 +2,12 @@ import type { Month, MonthCaps } from "@/types/month";
 import type { ExpenseTransaction } from "@/types/transaction";
 import type { Movement } from "@/types/movement";
 import { getMonthRemainders } from "@/utils/monthRemainders";
+import { toIntCents } from "@/utils/currency";
 
 export type MonthSavingsMetrics = {
   /** a) Entradas a Ahorro del mes: reparto inicial + directos + traslados hacia Ahorro + (cerrado ? ocioToAhorroCents : 0) */
   inflowsCents: number | null;
-  /** b) Salidas de Ahorro del mes: traslados fuera + compras de metas + retiros de fondos + pagos de deuda desde Ahorro */
+  /** b) Salidas de Ahorro del mes: traslados fuera + compras de metas + retiros de fondos + pagos de deuda desde Ahorro + (cerrado ? coveredBySavingsCents : 0) */
   outflowsCents: number | null;
   /** c) Flujo neto de Ahorro del mes = a - b */
   netFlowCents: number | null;
@@ -104,7 +105,7 @@ export function hasMonthEnvelopeDeficit(
 /**
  * Única fuente de verdad para las métricas de Ahorro de un mes:
  * a) Entradas = reparto inicial real + aportes directos + traslados hacia Ahorro + (cerrado ? ocioToAhorroCents : 0) + ajuste legacy positivo si existiera
- * b) Salidas = traslados fuera de Ahorro + compras de metas + retiros de fondos + pagos de deuda desde Ahorro
+ * b) Salidas = traslados fuera de Ahorro + compras de metas + retiros de fondos + pagos de deuda desde Ahorro + (cerrado ? coveredBySavingsCents : 0)
  * c) Flujo neto = a - b
  * d) Tasa de ahorro efectiva = (flujo neto sin aportes directos) / totalIncomeCents
  */
@@ -158,6 +159,14 @@ export function computeMonthSavingsMetrics(
   const closingNecesidadToAhorroCents = month.closed
     ? (month.remainder?.necesidadSweptToAhorroCents ?? 0)
     : 0;
+  const closingCoveredRaw = month.closed
+    ? (month.remainder?.coveredBySavingsCents ?? 0)
+    : 0;
+  const isClosingCoveredDeterminable =
+    Number.isInteger(closingCoveredRaw) && closingCoveredRaw >= 0;
+  const closingDeficitCoveredCents = isClosingCoveredDeterminable
+    ? toIntCents(closingCoveredRaw)
+    : 0;
 
   // Diferencia entre ahorroContributedCents y las entradas conocidas del mes.
   // - Documentos anteriores a F3 no decrementaban ahorroContributedCents al
@@ -199,6 +208,7 @@ export function computeMonthSavingsMetrics(
     isInitialSplitDeterminable &&
     isUntrackedDeterminable &&
     isClosingDeterminable &&
+    isClosingCoveredDeterminable &&
     validMovementAmounts &&
     validExpenseAmounts &&
     Number.isInteger(month.ahorroContributedCents);
@@ -235,13 +245,15 @@ export function computeMonthSavingsMetrics(
     untrackedCents;
 
   // b) Salidas del mes
-  const outflowsCents = movedOutOfAhorroCents + ahorroExpensesCents;
+  const outflowsCents = toIntCents(
+    movedOutOfAhorroCents + ahorroExpensesCents + closingDeficitCoveredCents,
+  );
 
   // c) Flujo neto del mes = a - b
-  const netFlowCents = inflowsCents - outflowsCents;
+  const netFlowCents = toIntCents(inflowsCents - outflowsCents);
 
   // d) Tasa de ahorro efectiva del mes = (flujo neto sin aportes directos) / totalIncomeCents
-  const netWithoutDirectCents = netFlowCents - directSavingsCents;
+  const netWithoutDirectCents = toIntCents(netFlowCents - directSavingsCents);
   const isRateDeterminable = isInitialSplitDeterminable && untrackedCents === 0;
   const effectiveSavingsRatePct =
     isRateDeterminable && month.totalIncomeCents > 0

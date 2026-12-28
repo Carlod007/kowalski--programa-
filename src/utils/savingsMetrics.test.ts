@@ -186,4 +186,159 @@ describe("computeMonthSavingsMetrics", () => {
     expect(metrics.hasEnvelopeDeficit).toBe(true);
     expect(metrics.envelopeDeficitWarning).toBe(SAVINGS_DEFICIT_WARNING_COPY);
   });
+
+  it("descuenta remainder.coveredBySavingsCents en salidas y flujo neto del mes cerrado sin producir -0", () => {
+    const closedDeficitMonth = makeBaseMonth({
+      closed: true,
+      capsCents: { necesidad: 50000, ocio: 30000 },
+      spentCents: { necesidad: 70000, ocio: 25000 }, // déficit neto = 15000
+      remainder: {
+        ocioToAhorroCents: 0,
+        necesidadToNextMonthCents: 0,
+        necesidadSweptToAhorroCents: 0,
+        netDeficitCents: 15000,
+        deficitResolution: "covered_by_savings",
+        coveredBySavingsCents: 12000,
+        uncoveredDeficitCents: 3000,
+        closedAt: Timestamp.now(),
+      },
+    });
+
+    const metrics = computeMonthSavingsMetrics({
+      month: closedDeficitMonth,
+      initialSplitAhorroCents: 20000,
+      isInitialSplitDeterminable: true,
+      movements: [],
+      expenses: [],
+    });
+
+    expect(metrics.inflowsCents).toBe(20000);
+    expect(metrics.outflowsCents).toBe(12000);
+    expect(metrics.netFlowCents).toBe(8000);
+    expect(metrics.netWithoutDirectCents).toBe(8000);
+    expect(metrics.effectiveSavingsRatePct).toBe("8.0");
+    expect(
+      getMonthlySavingsNet(closedDeficitMonth, [], [], 20000, true),
+    ).toBe(8000);
+
+    // Cobertura parcial igual al aporte del mes: neto = 0 (nunca -0)
+    const zeroNetMonth = makeBaseMonth({
+      closed: true,
+      capsCents: { necesidad: 50000, ocio: 30000 },
+      spentCents: { necesidad: 80000, ocio: 20000 }, // déficit neto = 20000
+      remainder: {
+        ocioToAhorroCents: 0,
+        necesidadToNextMonthCents: 0,
+        netDeficitCents: 20000,
+        deficitResolution: "covered_by_savings",
+        coveredBySavingsCents: 20000,
+        uncoveredDeficitCents: 0,
+        closedAt: Timestamp.now(),
+      },
+    });
+    const zeroMetrics = computeMonthSavingsMetrics({
+      month: zeroNetMonth,
+      initialSplitAhorroCents: 20000,
+      isInitialSplitDeterminable: true,
+      movements: [],
+      expenses: [],
+    });
+    expect(Object.is(zeroMetrics.outflowsCents, -0)).toBe(false);
+    expect(Object.is(zeroMetrics.netFlowCents, -0)).toBe(false);
+    expect(zeroMetrics.netFlowCents).toBe(0);
+    expect(zeroMetrics.effectiveSavingsRatePct).toBe("0.0");
+
+    // Mes cerrado sin coveredBySavingsCents mantiene exactamente el mismo resultado
+    const withoutCovered = makeBaseMonth({
+      closed: true,
+      remainder: {
+        ocioToAhorroCents: 5000,
+        necesidadToNextMonthCents: 10000,
+        netDeficitCents: 0,
+        closedAt: Timestamp.now(),
+      },
+    });
+    const withoutCoveredMetrics = computeMonthSavingsMetrics({
+      month: withoutCovered,
+      initialSplitAhorroCents: 20000,
+      isInitialSplitDeterminable: true,
+      movements: [],
+      expenses: [],
+    });
+    expect(withoutCoveredMetrics.outflowsCents).toBe(0);
+    expect(withoutCoveredMetrics.netFlowCents).toBe(25000);
+    expect(withoutCoveredMetrics.effectiveSavingsRatePct).toBe("25.0");
+  });
+
+  it("evita -0 cuando coveredBySavingsCents llega como -0 y devuelve null si es invalido", () => {
+    const negZeroMonth = makeBaseMonth({
+      closed: true,
+      ahorroContributedCents: 0,
+      remainder: {
+        ocioToAhorroCents: 0,
+        netDeficitCents: 0,
+        deficitResolution: "covered_by_savings",
+        coveredBySavingsCents: -0,
+        uncoveredDeficitCents: 0,
+        closedAt: Timestamp.now(),
+      },
+    });
+    const negZeroMetrics = computeMonthSavingsMetrics({
+      month: negZeroMonth,
+      initialSplitAhorroCents: 0,
+      isInitialSplitDeterminable: true,
+      movements: [],
+      expenses: [],
+    });
+    expect(Object.is(negZeroMetrics.outflowsCents, -0)).toBe(false);
+    expect(Object.is(negZeroMetrics.netFlowCents, -0)).toBe(false);
+    expect(Object.is(negZeroMetrics.netWithoutDirectCents, -0)).toBe(false);
+    expect(negZeroMetrics.outflowsCents).toBe(0);
+    expect(negZeroMetrics.netFlowCents).toBe(0);
+
+    // Un valor no entero o negativo no se sustituye por 0
+    const invalidMonth = makeBaseMonth({
+      closed: true,
+      ahorroContributedCents: 20000,
+      remainder: {
+        ocioToAhorroCents: 0,
+        netDeficitCents: 1000,
+        deficitResolution: "covered_by_savings",
+        coveredBySavingsCents: 12.5,
+        uncoveredDeficitCents: 987.5,
+        closedAt: Timestamp.now(),
+      },
+    });
+    const invalidMetrics = computeMonthSavingsMetrics({
+      month: invalidMonth,
+      initialSplitAhorroCents: 20000,
+      isInitialSplitDeterminable: true,
+      movements: [],
+      expenses: [],
+    });
+    expect(invalidMetrics.outflowsCents).toBeNull();
+    expect(invalidMetrics.netFlowCents).toBeNull();
+
+    // Si el mes sigue abierto no descuenta coveredBySavingsCents
+    const openMonth = makeBaseMonth({
+      closed: false,
+      remainder: {
+        ocioToAhorroCents: 0,
+        netDeficitCents: 5000,
+        deficitResolution: "covered_by_savings",
+        coveredBySavingsCents: 5000,
+        uncoveredDeficitCents: 0,
+        closedAt: Timestamp.now(),
+      },
+    });
+    const openMetrics = computeMonthSavingsMetrics({
+      month: openMonth,
+      initialSplitAhorroCents: 20000,
+      isInitialSplitDeterminable: true,
+      movements: [],
+      expenses: [],
+    });
+    expect(openMetrics.outflowsCents).toBe(0);
+    expect(openMetrics.netFlowCents).toBe(20000);
+  });
 });
