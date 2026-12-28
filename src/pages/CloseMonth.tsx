@@ -30,7 +30,7 @@ export default function CloseMonth() {
             className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-200 disabled:opacity-30">›</button>
         </div>
       </div>
-      {user && <MonthClosingSummary key={`${user.uid}:${viewedMonthId}`} userId={user.uid} monthId={viewedMonthId}>
+      {user && <MonthClosingSummary key={`${user.uid}:${viewedMonthId}`} userId={user.uid} monthId={viewedMonthId} closingPolicy={userProfile?.closingPolicy}>
         <div className="mt-4 rounded-2xl border border-stone-200 bg-white p-4">
           <p className="text-xs font-medium uppercase tracking-wide text-stone-400">Ahorro acumulado total</p>
           <p className="mt-2 text-2xl font-semibold text-teal-700">{formatCents(userProfile?.savingsTotalCents ?? 0)}</p>

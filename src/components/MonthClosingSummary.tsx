@@ -2,14 +2,17 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import type { Month } from '@/types/month';
+import type { ClosingPolicy } from '@/types/user';
 import { formatMonthLabel } from '@/utils/date';
 import { formatCents } from '@/utils/currency';
 import { getMonthRemainders } from '@/utils/monthRemainders';
+import { applyClosingPolicy, getClosingPolicy } from '@/utils/closingPolicy';
 
 /** Mount with a user/month key so a previous response is never shown for another month. */
-export default function MonthClosingSummary({ userId, monthId, closedOnly = false, onPresented, children }: {
+export default function MonthClosingSummary({ userId, monthId, closingPolicy, closedOnly = false, onPresented, children }: {
   userId: string;
   monthId: string;
+  closingPolicy?: Partial<ClosingPolicy> | null;
   closedOnly?: boolean;
   onPresented?: () => void;
   children?: ReactNode;
@@ -45,12 +48,13 @@ export default function MonthClosingSummary({ userId, monthId, closedOnly = fals
       </div>
     );
   }
-  return <><PresentedSummary monthId={monthId} month={result.month} onPresented={onPresented} />{children}</>;
+  return <><PresentedSummary monthId={monthId} month={result.month} closingPolicy={closingPolicy} onPresented={onPresented} />{children}</>;
 }
 
-function PresentedSummary({ monthId, month, onPresented }: {
+function PresentedSummary({ monthId, month, closingPolicy, onPresented }: {
   monthId: string;
   month: Month;
+  closingPolicy?: Partial<ClosingPolicy> | null;
   onPresented?: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -81,23 +85,30 @@ function PresentedSummary({ monthId, month, onPresented }: {
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [monthId, month.closed, onPresented]);
-  return <div ref={container}><MonthClosingSummaryContent monthId={monthId} month={month} /></div>;
+  return <div ref={container}><MonthClosingSummaryContent monthId={monthId} month={month} closingPolicy={closingPolicy} /></div>;
 }
 
-export function MonthClosingSummaryContent({ monthId, month }: { monthId: string; month: Month }) {
+export function MonthClosingSummaryContent({ monthId, month, closingPolicy }: {
+  monthId: string;
+  month: Month;
+  closingPolicy?: Partial<ClosingPolicy> | null;
+}) {
   const isProjection = month.closed === false;
   const remainders = getMonthRemainders(month);
+  const projected = isProjection
+    ? applyClosingPolicy(remainders, getClosingPolicy(closingPolicy))
+    : null;
   const necesidadToNext = isProjection
-    ? remainders.necesidadToNextMonthCents
+    ? projected!.necesidadToNextMonthCents
     : (month.remainder?.necesidadToNextMonthCents ?? remainders.necesidadToNextMonthCents);
   const necesidadSweptToAhorro = isProjection
-    ? 0
+    ? projected!.necesidadSweptToAhorroCents
     : (month.remainder?.necesidadSweptToAhorroCents ?? 0);
   const ocioToSavings = isProjection
-    ? remainders.ocioToAhorroCents
+    ? projected!.ocioToAhorroCents
     : month.remainder?.ocioToAhorroCents;
   const ocioToNext = isProjection
-    ? 0
+    ? projected!.ocioToNextMonthCents
     : (month.remainder?.ocioToNextMonthCents ?? 0);
   const netDeficit = isProjection
     ? remainders.netDeficitCents
