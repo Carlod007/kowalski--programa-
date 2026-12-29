@@ -230,4 +230,46 @@ describe("CloseMonth - zona horaria, closingPolicy e historial", () => {
     await router.navigate(-1);
     expect(router.state.location.pathname).toBe("/settings");
   });
+
+  it("pasa mode='detailed' a MonthClosingSummary y etiqueta correctamente el ahorro acumulado total", () => {
+    authState.userProfile = null;
+    const withoutProfile = inspectCloseMonth(true);
+    expect(withoutProfile.summaryEl?.props.mode).toBe("detailed");
+
+    const collectText = (node: ReactNode): string => {
+      if (node == null || typeof node === "boolean") return "";
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      if (Array.isArray(node)) return node.map(collectText).join(" ");
+      if (isValidElement(node)) {
+        return collectText((node as AnyElement).props.children as ReactNode);
+      }
+      return "";
+    };
+
+    const nullProfileText = collectText(
+      withoutProfile.summaryEl?.props.children as ReactNode,
+    );
+    expect(nullProfileText).toContain("Ahorro acumulado total · a hoy");
+    expect(nullProfileText).toContain(
+      "Saldo actual de todos tus meses (no cambia al ver meses anteriores).",
+    );
+    expect(nullProfileText).toContain("No disponible");
+    expect(nullProfileText).not.toContain("0.00");
+
+    authState.userProfile = { savingsTotalCents: 12345.5 };
+    const nonIntProfile = inspectCloseMonth(false);
+    const nonIntText = collectText(
+      nonIntProfile.summaryEl?.props.children as ReactNode,
+    );
+    expect(nonIntText).toContain("No disponible");
+
+    authState.userProfile = { savingsTotalCents: 45678 };
+    const withProfile = inspectCloseMonth(false);
+    const withProfileText = collectText(
+      withProfile.summaryEl?.props.children as ReactNode,
+    );
+    expect(withProfileText).toContain("Ahorro acumulado total · a hoy");
+    expect(withProfileText).toContain("456.78");
+    expect(withProfileText).not.toContain("No disponible");
+  });
 });
