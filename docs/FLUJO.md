@@ -163,6 +163,24 @@ Orden recomendado según `D:\informes-kowalski\auditoria-2026-12-27-publicacion-
 5. **Historial de ahorro acumulado**.
 6. **Plan de pago de deudas**.
 
+### Otros pendientes y mejoras
+*(Verificados contra el código actual: ninguno está hecho todavía.)*
+- **Hora opcional de operación (`transactionTime` `"HH:mm"`):** cambia `firestore.rules` (hoy no la admite en registros nuevos), compatible hacia atrás, con pruebas de emulador; luego columna en exportaciones.
+- **UX:**
+  - `"Próximo vencimiento"` ya pasado (`Dashboard.tsx:1035`).
+  - Etiqueta `"Reparto inicial (mixto)"` con un solo ingreso (`isMixedInitialSplit` en `src/utils/distribution.ts:56-71` no exige 2+ ingresos).
+  - `formatTime24` en zona del perfil / Lima (`History.tsx:541` la llama sin `timeZone`; en exportación ya pasa `timeZone`).
+  - Explicar los tres sobres de forma clara.
+  - Editar nombre de préstamo (revisar `firestore.rules` y coherencia con recibo/egresos vinculados).
+- **39 usos de fecha sin zona horaria:** ver lista completa en `D:\informes-kowalski\cierre-zona-horaria-2026-12-28.md` (32 sin argumentos + 7 con 1 argumento).
+- **Seguridad restante:** `websocket-driver`, `protobufjs`, `firebase` 13. Nunca `npm audit fix --force`.
+- **Pruebas manuales del usuario:** Matriz Anual, XLSX y CSV en Google Sheets, préstamo anterior y borrar préstamo de prueba.
+- **Al final:** unir `Carlos-Dev` a `master` con GitHub Desktop.
+- **Solo si hace falta:** recalcular mes completo y deuda de tarjeta sin cubrir.
+
+### Fuera de alcance
+- Multiusuario, inversiones, jubilación, calculadoras sueltas y notificaciones push.
+
 ---
 
 ## 8. Qué quiero que sea Kowalski
