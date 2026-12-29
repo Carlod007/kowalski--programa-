@@ -96,9 +96,10 @@ Si cambió `firestore.rules`, **las reglas van siempre primero** y **hosting des
 
 ```powershell
 # 1. Ir a la carpeta del proyecto
-cd D:\kowalski-(programa)
+cd "D:\kowalski-(programa)"
 
-# 2. Confirmar que estás en Carlos-Dev, limpio y sincronizado con origin/Carlos-Dev
+# 2. En GitHub Desktop pulsa "Fetch origin" antes de correr git status.
+#    Luego confirma que estás en Carlos-Dev, limpio y sincronizado con origin/Carlos-Dev
 #    (debe decir: "On branch Carlos-Dev", "up to date with 'origin/Carlos-Dev'" y "nothing to commit, working tree clean")
 git status
 
