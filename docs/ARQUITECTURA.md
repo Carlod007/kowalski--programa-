@@ -514,7 +514,7 @@ firebase deploy --only firestore:rules --project kowalski-pwa
 firebase deploy --only hosting --project kowalski-pwa
 ```
 
-- El push lo hace el usuario con GitHub Desktop; el deploy es manual.
+- El agente puede ejecutar `git push` (solo a `Carlos-Dev`) y `firebase deploy` cuando el trabajo esté listo y verificado, **siempre previa confirmación explícita del usuario** (el usuario también puede hacer push con GitHub Desktop y deploy manual).
 - `vite.config.ts` inyecta `__APP_BUILD_ID__` con la fecha/hora UTC del build
   (`YYYY-MM-DD HH:mm UTC`), **sin** hash de commit; se muestra en Ajustes.
 - PWA con `registerType: "prompt"` y `skipWaiting: false` (`UpdatePrompt`).

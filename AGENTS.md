@@ -7,7 +7,7 @@ Kowalski es una PWA de finanzas personales en soles peruanos basada en un presup
 ## Flujo de trabajo y reglas operativas
 
 - **Rama:** se trabaja **solo** en `Carlos-Dev`; `master` no se toca.
-- **Publicación y Git:** sin `push` ni `deploy` automáticos (el usuario hace push con GitHub Desktop y deploy manualmente). Solo se crea `git commit` cuando se pide explícitamente, añadiendo únicamente los archivos de la tarea (nunca `git add -A`).
+- **Publicación y Git:** el agente puede ejecutar `git push` (solo a `Carlos-Dev`, nunca `master`) y `firebase deploy` cuando el trabajo esté listo y verificado, **siempre previa confirmación explícita del usuario** (sin `push` ni `deploy` automáticos). Solo se crea `git commit` cuando se pide explícitamente, añadiendo únicamente los archivos de la tarea (nunca `git add -A`).
 - **Orden de despliegue:** si cambia `firestore.rules`, desplegar **reglas primero** (`firebase deploy --only firestore:rules --project kowalski-pwa`) y **hosting después** (`firebase deploy --only hosting --project kowalski-pwa`).
 - **Dependencias:** nunca ejecutar `npm audit fix --force` (por ejemplo, degradaría `exceljs` a `3.4.0` y rompería la exportación XLSX). Revisar parches de a un paquete con `npm test`, `npm run lint` y `npm run build`.
 - **Concurrencia entre chats:** un solo chat escribe a la vez (**Desarrollo**); el chat de **QA** es estrictamente de solo lectura.

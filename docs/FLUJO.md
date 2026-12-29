@@ -11,7 +11,7 @@ Hay **3 chats** con trabajos separados (para que no se pisen entre sí):
 | Chat | Modelo sugerido | ¿Puede editar archivos? | Para qué sirve |
 | --- | --- | --- | --- |
 | **Planificador** | Neon High (o **Claude Sonnet 5.5 / Opus 5.5** si aparecen en el selector) | **No** (solo lee) | Entiende lo que quieres, elige **un** pendiente y redacta **UNA** instrucción clara para Desarrollo. |
-| **Desarrollo** | Helium Alto | **Sí** (el único) | Hace el cambio en el código, corre pruebas y crea **un** commit cuando se le pide. |
+| **Desarrollo** | Helium Alto | **Sí** (el único) | Hace el cambio en el código, corre pruebas, crea **un** commit cuando se le pide y puede ejecutar `git push` o `firebase deploy` previa confirmación. |
 | **QA** | Neon High (o **Claude Sonnet 5.5 / Opus 5.5** si aparecen en el selector) | **No** (solo lee) | Revisa lo que hizo Desarrollo y dice si está **APTO** o si hay que corregir algo. |
 
 - **Si el cambio toca `firestore.rules` o cálculos de dinero:** usar **Carbon** si está disponible en el selector.
@@ -32,8 +32,8 @@ No necesitas escribir perfecto ni usar palabras técnicas. Puedes explicarle con
 2. **Aprobar:** lees su resumen, respondes si pregunta algo y dices **"sí"**.
 3. **Desarrollar:** pegas la instrucción en **Desarrollo**. Al terminar, te entrega el commit y el resultado de las pruebas.
 4. **Revisar (QA):** pides a **QA** que revise **el diff y el código real** (no solo el informe de Desarrollo).
-5. **Subir cambios (push):** cuando QA diga **APTO**, haces push con **GitHub Desktop** (el repo usa la rama `Carlos-Dev`; nunca `master`).
-6. **Publicar (deploy):** solo se publica **después** de que QA apruebe (comandos en el punto 6).
+5. **Subir cambios (push):** cuando QA diga **APTO**, el agente puede proponerte y ejecutar `git push` a `Carlos-Dev` **siempre tras tu confirmación explícita** (también puedes hacerlo con **GitHub Desktop**; nunca `master`).
+6. **Publicar (deploy):** solo se publica **después** de que QA apruebe y tú lo confirmes; el agente puede ejecutar el deploy de Hosting (y de `firestore.rules` primero si cambiaron) siguiendo los pasos del punto 6.
 
 ---
 
@@ -71,7 +71,7 @@ Rama Carlos-Dev. [Describe aquí UNA tarea concreta.]
 No toques firestore.rules ni monthService.ts [quitar solo si la tarea lo pide].
 Corre npm test, npm run lint y npm run build.
 
-COMMIT: solo si npm test, lint y build pasan. Confirma que la rama es Carlos-Dev. Con git add agrega únicamente los archivos de la tarea (nunca git add -A; excluye *-debug.log y temporales). Un solo git commit con el mensaje exacto "[Tema: resumen corto]", sin líneas adicionales. NO hagas push ni deploy. Reporta el hash y los archivos.
+COMMIT: solo si npm test, lint y build pasan. Confirma que la rama es Carlos-Dev. Con git add agrega únicamente los archivos de la tarea (nunca git add -A; excluye *-debug.log y temporales). Un solo git commit con el mensaje exacto "[Tema: resumen corto]", sin líneas adicionales. No hagas push ni deploy sin confirmación explícita mía (cuando esté apto, consúltame antes de subir o publicar). Reporta el hash y los archivos.
 FORMATO DE ENTREGA: si el informe es muy extenso o lleva tablas, guárdalo como .md en D:\informes-kowalski\ (fuera del repo, sin commit) y en el chat dame solo la ruta y un resumen de máximo 10 líneas; si es corto, en el chat.
 ```
 
@@ -90,7 +90,7 @@ FORMATO DE ENTREGA: si el informe es muy extenso o lleva tablas, guárdalo como 
 
 ## 6. Cómo publicar (deploy) en PowerShell
 
-Solo publica **después** de que QA diga **APTO**.
+Solo publica **después** de que QA diga **APTO** y el usuario confirme. Puede ejecutarlo el agente (con confirmación explícita) o el usuario manualmente.
 Corre **un comando por línea**. Si cualquiera falla, **detente** y no ejecutes el siguiente.
 Si cambió `firestore.rules`, **las reglas van siempre primero** y **hosting después**.
 
@@ -98,7 +98,7 @@ Si cambió `firestore.rules`, **las reglas van siempre primero** y **hosting des
 # 1. Ir a la carpeta del proyecto
 cd "D:\kowalski-(programa)"
 
-# 2. En GitHub Desktop pulsa "Fetch origin" antes de correr git status.
+# 2. Actualiza la referencia remota (`git fetch origin` o "Fetch origin" en GitHub Desktop) antes de correr git status.
 #    Luego confirma que estás en Carlos-Dev, limpio y sincronizado con origin/Carlos-Dev
 #    (debe decir: "On branch Carlos-Dev", "up to date with 'origin/Carlos-Dev'" y "nothing to commit, working tree clean")
 git status
