@@ -143,16 +143,14 @@ firebase deploy --only hosting --project kowalski-pwa
 
 Estado verificado de reglas: **las `firestore.rules` publicadas en producción (`kowalski-pwa`) se verificaron iguales al repositorio el 2026-12-28.**
 
-### Siguientes pasos inmediatos (cuadre de «Cierre de mes»)
-1. **Paso 2 — Cargador de datos del cierre (sin caché):** leer mes, transacciones y movimientos para alimentar `closingReconciliation.ts` (el paso 1 ya está hecho en `b036315` y ajustado en `4e663ff`).
-2. **Paso 3 — Pantalla de cierre:** mostrar **2 tarjetas visibles** (dinero disponible y a dónde fue) con el **detalle plegado**, renombrar `Ahorro acumulado total · a hoy` y mostrar `"No disponible"` en meses antiguos sin `remainder`.
-3. **Paso 4 — Documentación:** actualizar `AGENTS.md` y `docs/ARQUITECTURA.md` al cerrar los pasos anteriores.
+### Completado recientemente (cuadre de «Cierre de mes»)
+- **Pasos 1–4 completados y publicados en Hosting el 2026-12-29 (`0cf173c`):** motor puro `closingReconciliation.ts` (`b036315`, `4e663ff`), cargador puntual sin caché `closingDetailService.ts` (`641b30e`), pantalla de cierre con 2 tarjetas visibles + detalle plegado y corrección del fallback legacy (`0cf173c`), y actualización documental en `AGENTS.md`, `docs/ARQUITECTURA.md` y `docs/FLUJO.md`.
 
-### Luego (pendientes de `AGENTS.md`)
-4. Validación manual en el celular tras iniciar sesión en la versión publicada.
-5. Tarjetas revolventes: cálculo automático de interés del siguiente ciclo y plan de cuotas a partir de la deuda revolvente.
-6. Monitoreo de errores (Sentry).
-7. Protección financiera completa de `users`, `loans` y `creditCards` (riesgos aceptados en `firestore.rules`, para un backend futuro).
+### Siguientes pasos en orden (pendientes de `AGENTS.md`)
+1. Validación manual en el celular tras iniciar sesión en la versión publicada.
+2. Tarjetas revolventes: cálculo automático de interés del siguiente ciclo y plan de cuotas a partir de la deuda revolvente.
+3. Monitoreo de errores (Sentry).
+4. Protección financiera completa de `users`, `loans` y `creditCards` (riesgos aceptados en `firestore.rules`, para un backend futuro).
 
 ### Después (ideas de plantillas del informe)
 Orden recomendado según `D:\informes-kowalski\auditoria-2026-12-27-publicacion-cierre-plantillas.md`:

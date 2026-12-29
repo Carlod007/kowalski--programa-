@@ -417,13 +417,17 @@ reanudable ante fallos de conexión.
   `updateUserProfile`, catálogos de subcategorías/métodos de pago/fuentes
   (incluidos renombres), `updateClosingPolicy`, `updateUserTimeZone`.
 - **Otros servicios:** `accountDataService.ts` (reset/eliminación),
-  `expenseSuggestionService.ts`, `expenseTemplateService.ts`,
-  `monthClosingNoticeService.ts`, `subcategoryBudgetService.ts`,
-  `transactionTimingService.ts`.
-- **Utilidades de ahorro clave:** `src/utils/savingsMetrics.ts`
+  `closingDetailService.ts` (lectura puntual sin caché de mes, transacciones y
+  movimientos para el cuadre de cierre), `expenseSuggestionService.ts`,
+  `expenseTemplateService.ts`, `monthClosingNoticeService.ts`,
+  `subcategoryBudgetService.ts`, `transactionTimingService.ts`.
+- **Utilidades de ahorro y cierre clave:** `src/utils/savingsMetrics.ts`
   (`computeMonthSavingsMetrics`, única fuente de verdad compartida por
   `useAhorroBreakdown` y `monthlySavings.ts`; desde `5702b79` descuenta
-  `month.remainder.coveredBySavingsCents` en las salidas del mes cerrado).
+  `month.remainder.coveredBySavingsCents` en las salidas del mes cerrado) y
+  `src/utils/closingReconciliation.ts` (`computeClosingReconciliation`, motor
+  puro de cuadre contable del cierre de mes con cálculo independiente de ambos
+  lados, brechas por sobre, ahorro sin rastrear y bloque separado de préstamos).
 
 *(El código muerto anterior — `getOrCreateMonth`, `registerIncomeSplit`,
 `getUserProfile` — ya fue eliminado.)*
@@ -446,7 +450,7 @@ reanudable ante fallos de conexión.
 | `/goals` | SavingsGoals | Metas y fondos: asignar, liberar, historial de asignaciones |
 | `/loans` | Loans *(lazy)* | Préstamos, cuotas, importación de préstamos anteriores y pagos |
 | `/credit-cards` | CreditCards *(lazy)* | Tarjetas revolventes, estados de cuenta, pagos y aviso «Exceso» |
-| `/close-month/:monthId?` | CloseMonth | Resumen del cierre o proyección (ver pendientes en §11) |
+| `/close-month/:monthId?` | CloseMonth | Cuadre contable del cierre o proyección (`mode="detailed"`) con 2 tarjetas visibles y detalle plegado de Ahorro, traslados y préstamos |
 | `/settings` | Settings | Perfil, reparto, políticas de cierre, zona horaria, catálogos, metas, tema, peligro y **versión del build** (`formatAppBuildLabel`) |
 | `/admin` | AdminOnboarding | Reeditar el perfil (restringido por `VITE_ADMIN_UID`) |
 
@@ -475,9 +479,10 @@ reanudable ante fallos de conexión.
   intereses en Necesidad y correspondencia con `activeStatement`.
 - **`movements` y `goalAllocations`**: solo creación validada (incluye
   `closed_month_adjustment`); inmutables fuera de `dataDeletionMode`.
-- **Estado de despliegue en producción:** `[SUPUESTO]` — verificar en Firebase
-  Console si la versión endurecida actual de `firestore.rules` ya está publicada
-  en `kowalski-pwa`.
+- **Estado de despliegue en producción:** `firestore.rules` verificadas
+  iguales al repositorio el **2026-12-28**; Hosting
+  (`https://kowalski-pwa.web.app`) desplegado el **2026-12-29** desde
+  `Carlos-Dev` en el commit `0cf173c`.
 
 *(Ver los riesgos financieros aceptados en `AGENTS.md`.)*
 
@@ -485,7 +490,7 @@ reanudable ante fallos de conexión.
 
 ## 8. Pruebas
 
-- **Unitarias (sin emulador):** `npm test` — **269 pruebas** en 38 archivos
+- **Unitarias (sin emulador):** `npm test` — **308 pruebas** en **41 archivos**
   (`src/utils/*.test.ts`, `src/components/*.test.ts`, `src/hooks/*.test.ts`,
   `src/pages/*.test.ts`, `src/services/*.test.ts`).
 - **Integración y reglas contra emuladores (omitidas sin flags):** **418
@@ -537,25 +542,10 @@ por defecto (`--apply` para escribir), `--uid` explícito, respaldo en
 ## 11. Limitaciones conocidas y pendientes
 
 ### Defectos y mejoras pendientes
-- **Proyección del cierre ignora `closingPolicy`:**
-  `src/components/MonthClosingSummary.tsx` fuerza `necesidadSweptToAhorro = 0` y
-  `ocioToNext = 0` cuando `month.closed === false` sin llamar a
-  `applyClosingPolicy`.
-- **Zona horaria omitida en `CloseMonth.tsx`:** llama `getMonthId()` sin pasar
-  `userProfile?.timeZone` (usa `America/Lima` por defecto).
-- **Pantalla de cierre no permite cuadrar
-  `ingreso = gastado + trasladado + ahorro`:** faltan `directSavingsCents`,
-  reparto inicial, `inheritedNecesidadCents`/`inheritedOcioCents`/
-  `carriedDeficitCents`, `movements` (traslados y `closed_month_adjustment`),
-  separación gasto propio vs. prestado, egresos de Ahorro y el ahorro neto
-  mensual (hoy solo muestra `savingsTotalCents` global actual). Además hay un
-  fallback asimétrico si un mes cerrado legacy no tiene `remainder`.
 - **Tarjetas revolventes:** falta automatizar el cálculo de interés del
   siguiente ciclo y generar un plan de cuotas a partir de la deuda revolvente.
 - **Monitoreo de errores (Sentry)** y verificación manual tras iniciar sesión
   en producción.
-- **Confirmación de despliegue de `firestore.rules`** en `kowalski-pwa`
-  (`[SUPUESTO]`).
 - **Tamaño de chunks:** `index`, `transactionTiming` y `historyXlsxService`
   superan 500 kB sin comprimir (aunque `ChartsScreen`, `Loans`, `CreditCards` y
   `historyXlsxService` ya están separados en chunks).
