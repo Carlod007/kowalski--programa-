@@ -29,15 +29,31 @@ vi.mock("firebase/firestore", () => {
   };
   return {
     collection: reference,
-    doc: (...parts: (string | Reference)[]) =>
-      parts.length === 1 ? reference(...parts, "purchase") : reference(...parts),
+    doc: (...parts: (string | Reference)[]) => {
+      if (parts.length === 1) {
+        const parent = parts[0];
+        const autoId =
+          typeof parent !== "string" && parent.path.endsWith("/creditCards")
+            ? "new-card"
+            : "purchase";
+        return reference(...parts, autoId);
+      }
+      return reference(...parts);
+    },
+    deleteField: () => "delete-field",
     increment: (amount: number) => ({ increment: amount }),
     serverTimestamp: () => "server-timestamp",
     runTransaction: mocks.runTransaction,
   };
 });
 
-import { registerCreditCardPurchase } from "./creditCardService";
+import {
+  clearCreditCardRevolvingPlan,
+  createCreditCard,
+  registerCreditCardPurchase,
+  saveCreditCardRevolvingPlan,
+  updateCreditCardAnnualRate,
+} from "./creditCardService";
 
 const monthPath = "users/u/months/2026-09";
 const cardPath = "users/u/creditCards/c";
@@ -160,5 +176,279 @@ describe("registerCreditCardPurchase", () => {
       .rejects.toThrow("El monto debe ser mayor a 0");
     expect(mocks.runTransaction).not.toHaveBeenCalled();
     expectNoWrites();
+  });
+});
+
+describe("TEA y plan de cuotas revolvente en creditCardService", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.docs.clear();
+    const card: CreditCard = {
+      userId: "u",
+      issuer: "Banco",
+      name: "Visa",
+      creditLimitCents: 300000,
+      currentDebtCents: 150000,
+      closingDay: 20,
+      dueDay: 28,
+      annualRateBps: 6000,
+      createdAt: null,
+      updatedAt: null,
+    };
+    mocks.docs.set(cardPath, { ...card });
+    mocks.runTransaction.mockImplementation(
+      async (
+        _db: unknown,
+        callback: (transaction: TestTransaction) => Promise<unknown>,
+      ) =>
+        callback({
+          get: async (ref) => ({
+            exists: () => mocks.docs.has(ref.path),
+            data: () => mocks.docs.get(ref.path),
+          }),
+          set: mocks.set,
+          update: mocks.update,
+        }),
+    );
+  });
+
+  describe("createCreditCard", () => {
+    const baseCardInput = {
+      issuer: " BCP ",
+      name: " Visa Clásica ",
+      creditLimitCents: 200000,
+      closingDay: 15,
+      dueDay: 5,
+    };
+
+    it("omite annualRateBps y revolvingPlan cuando no se informa TEA o es null", async () => {
+      const id = await createCreditCard("u", baseCardInput);
+      expect(id).toBe("new-card");
+      expect(mocks.set).toHaveBeenCalledExactlyOnceWith(
+        { path: "users/u/creditCards/new-card", id: "new-card" },
+        {
+          userId: "u",
+          issuer: "BCP",
+          name: "Visa Clásica",
+          creditLimitCents: 200000,
+          currentDebtCents: 0,
+          closingDay: 15,
+          dueDay: 5,
+          createdAt: "server-timestamp",
+          updatedAt: "server-timestamp",
+        },
+      );
+      const savedDoc = mocks.set.mock.calls[0][1] as Record<string, unknown>;
+      expect("annualRateBps" in savedDoc).toBe(false);
+      expect("revolvingPlan" in savedDoc).toBe(false);
+
+      vi.clearAllMocks();
+      await createCreditCard("u", { ...baseCardInput, annualRateBps: null });
+      const savedNullDoc = mocks.set.mock.calls[0][1] as Record<string, unknown>;
+      expect("annualRateBps" in savedNullDoc).toBe(false);
+    });
+
+    it("persiste annualRateBps entero válido sin incluir revolvingPlan", async () => {
+      await createCreditCard("u", { ...baseCardInput, annualRateBps: 5550 });
+      expect(mocks.set).toHaveBeenCalledExactlyOnceWith(
+        { path: "users/u/creditCards/new-card", id: "new-card" },
+        expect.objectContaining({
+          annualRateBps: 5550,
+          currentDebtCents: 0,
+        }),
+      );
+      const savedDoc = mocks.set.mock.calls[0][1] as Record<string, unknown>;
+      expect("revolvingPlan" in savedDoc).toBe(false);
+    });
+
+    it.each([-1, -0, 50001, 55.5, Number.NaN])(
+      "rechaza annualRateBps inválido (%s) sin iniciar transacción",
+      async (annualRateBps) => {
+        await expect(
+          createCreditCard("u", { ...baseCardInput, annualRateBps }),
+        ).rejects.toThrow("La TEA debe estar entre 0% y 500%");
+        expect(mocks.runTransaction).not.toHaveBeenCalled();
+        expectNoWrites();
+      },
+    );
+  });
+
+  describe("updateCreditCardAnnualRate", () => {
+    it("actualiza únicamente annualRateBps y updatedAt sin tocar deuda ni estados", async () => {
+      await updateCreditCardAnnualRate("u", "c", 4525);
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        { path: cardPath, id: "c" },
+        {
+          annualRateBps: 4525,
+          updatedAt: "server-timestamp",
+        },
+      );
+    });
+
+    it("elimina annualRateBps con deleteField() cuando se pasa null", async () => {
+      await updateCreditCardAnnualRate("u", "c", null);
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        { path: cardPath, id: "c" },
+        {
+          annualRateBps: "delete-field",
+          updatedAt: "server-timestamp",
+        },
+      );
+    });
+
+    it("rechaza tarjeta inexistente o TEA inválida sin escribir", async () => {
+      await expect(
+        updateCreditCardAnnualRate("u", "inexistente", 5000),
+      ).rejects.toThrow("La tarjeta ya no existe");
+      expectNoWrites();
+
+      await expect(
+        updateCreditCardAnnualRate("u", "c", 60000),
+      ).rejects.toThrow("La TEA debe estar entre 0% y 500%");
+      expectNoWrites();
+
+      await expect(
+        updateCreditCardAnnualRate("u", "   ", 5000),
+      ).rejects.toThrow("Selecciona una tarjeta válida");
+      expectNoWrites();
+    });
+  });
+
+  describe("saveCreditCardRevolvingPlan", () => {
+    it("usa currentDebtCents y card.annualRateBps por defecto y no altera currentDebtCents", async () => {
+      const plan = await saveCreditCardRevolvingPlan("u", "c", {
+        installmentCount: 6,
+        firstDueDate: "2027-01-15",
+      });
+
+      expect(plan.principalCents).toBe(150000);
+      expect(plan.annualRateBps).toBe(6000);
+      expect(plan.installmentCount).toBe(6);
+      expect(plan.totalPaymentCents).toBe(
+        plan.principalCents + plan.totalInterestCents,
+      );
+
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        { path: cardPath, id: "c" },
+        {
+          revolvingPlan: {
+            principalCents: 150000,
+            annualRateBps: 6000,
+            installmentCount: 6,
+            firstDueDate: "2027-01-15",
+            estimatedMonthlyPaymentCents: plan.estimatedMonthlyPaymentCents,
+            totalInterestCents: plan.totalInterestCents,
+            totalPaymentCents: plan.totalPaymentCents,
+            createdAt: "server-timestamp",
+          },
+          updatedAt: "server-timestamp",
+        },
+      );
+      const updatedFields = mocks.update.mock.calls[0][1] as Record<
+        string,
+        unknown
+      >;
+      expect("currentDebtCents" in updatedFields).toBe(false);
+    });
+
+    it("permite fraccionar un monto parcial <= currentDebtCents y persiste el installmentCount efectivo", async () => {
+      // S/ 1.00 (100 centavos) en 60 cuotas al 500% TEA se amortiza en menos de 60 cuotas efectivas
+      mocks.docs.set(cardPath, {
+        ...mocks.docs.get(cardPath),
+        currentDebtCents: 50000,
+      });
+
+      const plan = await saveCreditCardRevolvingPlan("u", "c", {
+        principalCents: 100,
+        annualRateBps: 50000,
+        installmentCount: 60,
+        firstDueDate: "2027-02-10",
+      });
+
+      expect(plan.installmentCount).toBeLessThan(60);
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        { path: cardPath, id: "c" },
+        expect.objectContaining({
+          revolvingPlan: expect.objectContaining({
+            principalCents: 100,
+            annualRateBps: 50000,
+            installmentCount: plan.installmentCount,
+          }),
+        }),
+      );
+    });
+
+    it("rechaza deuda 0, principal > currentDebtCents, TEA faltante, fecha inválida o tarjeta inexistente", async () => {
+      await expect(
+        saveCreditCardRevolvingPlan("u", "c", {
+          installmentCount: 6,
+          firstDueDate: "2027-02-30",
+        }),
+      ).rejects.toThrow("Revisa la primera fecha de pago");
+      expectNoWrites();
+
+      await expect(
+        saveCreditCardRevolvingPlan("u", "c", {
+          principalCents: 150001,
+          installmentCount: 6,
+          firstDueDate: "2027-01-15",
+        }),
+      ).rejects.toThrow("El monto a fraccionar no puede superar la deuda actual");
+      expectNoWrites();
+
+      mocks.docs.set(cardPath, {
+        ...mocks.docs.get(cardPath),
+        currentDebtCents: 0,
+      });
+      await expect(
+        saveCreditCardRevolvingPlan("u", "c", {
+          installmentCount: 6,
+          firstDueDate: "2027-01-15",
+        }),
+      ).rejects.toThrow("La tarjeta no tiene deuda revolvente para fraccionar");
+      expectNoWrites();
+
+      mocks.docs.set(cardPath, {
+        ...mocks.docs.get(cardPath),
+        currentDebtCents: 80000,
+        annualRateBps: undefined,
+      });
+      await expect(
+        saveCreditCardRevolvingPlan("u", "c", {
+          installmentCount: 6,
+          firstDueDate: "2027-01-15",
+        }),
+      ).rejects.toThrow(
+        "Configura la TEA de la tarjeta antes de crear un plan de cuotas",
+      );
+      expectNoWrites();
+
+      await expect(
+        saveCreditCardRevolvingPlan("u", "no-existe", {
+          installmentCount: 6,
+          firstDueDate: "2027-01-15",
+        }),
+      ).rejects.toThrow("La tarjeta ya no existe");
+      expectNoWrites();
+    });
+  });
+
+  describe("clearCreditCardRevolvingPlan", () => {
+    it("elimina revolvingPlan con deleteField() y rechaza si la tarjeta no existe", async () => {
+      await clearCreditCardRevolvingPlan("u", "c");
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        { path: cardPath, id: "c" },
+        {
+          revolvingPlan: "delete-field",
+          updatedAt: "server-timestamp",
+        },
+      );
+
+      vi.clearAllMocks();
+      await expect(
+        clearCreditCardRevolvingPlan("u", "no-existe"),
+      ).rejects.toThrow("La tarjeta ya no existe");
+      expectNoWrites();
+    });
   });
 });

@@ -21,12 +21,19 @@ import type {
   CreditCardPayment,
   CreditCardPaymentMode,
   CreditCardPaymentWithId,
+  CreditCardRevolvingPlan,
   CreditCardStatement,
   CreditCardStatementSummary,
   CreditCardStatementWithId,
   CreditCardWithId,
 } from "@/types/creditCard";
+import { toIntCents } from "@/utils/currency";
 import { getCreditCardDisplayName } from "@/utils/creditCards";
+import {
+  buildRevolvingInstallmentPlan,
+  isValidAnnualRateBps,
+  type RevolvingInstallmentPlan,
+} from "@/utils/creditCardRevolving";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -117,6 +124,7 @@ export async function createCreditCard(
     creditLimitCents: number;
     closingDay: number;
     dueDay: number;
+    annualRateBps?: number | null;
   },
 ): Promise<string> {
   if (!input.issuer.trim() || !input.name.trim()) {
@@ -135,16 +143,24 @@ export async function createCreditCard(
   ) {
     throw new Error("Los días de corte y vencimiento deben estar entre 1 y 31");
   }
+  const hasAnnualRate =
+    input.annualRateBps !== undefined && input.annualRateBps !== null;
+  if (hasAnnualRate && !isValidAnnualRateBps(input.annualRateBps)) {
+    throw new Error("La TEA debe estar entre 0% y 500%");
+  }
 
   const cardRef = doc(collection(db, "users", userId, "creditCards"));
   const card: WithFieldValue<CreditCard> = {
     userId,
     issuer: input.issuer.trim(),
     name: input.name.trim(),
-    creditLimitCents: input.creditLimitCents,
+    creditLimitCents: toIntCents(input.creditLimitCents),
     currentDebtCents: 0,
-    closingDay: input.closingDay,
-    dueDay: input.dueDay,
+    closingDay: toIntCents(input.closingDay),
+    dueDay: toIntCents(input.dueDay),
+    ...(hasAnnualRate
+      ? { annualRateBps: toIntCents(input.annualRateBps!) }
+      : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -153,6 +169,148 @@ export async function createCreditCard(
     transaction.set(cardRef, card);
   });
   return cardRef.id;
+}
+
+export async function updateCreditCardAnnualRate(
+  userId: string,
+  cardId: string,
+  annualRateBps: number | null,
+): Promise<void> {
+  if (typeof cardId !== "string" || cardId.trim().length === 0) {
+    throw new Error("Selecciona una tarjeta válida");
+  }
+  if (annualRateBps !== null && !isValidAnnualRateBps(annualRateBps)) {
+    throw new Error("La TEA debe estar entre 0% y 500%");
+  }
+
+  const cardRef = doc(db, "users", userId, "creditCards", cardId);
+  await runTransaction(db, async (transaction) => {
+    const cardSnapshot = await transaction.get(cardRef);
+    if (!cardSnapshot.exists()) {
+      throw new Error("La tarjeta ya no existe");
+    }
+    transaction.update(cardRef, {
+      annualRateBps:
+        annualRateBps === null ? deleteField() : toIntCents(annualRateBps),
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function saveCreditCardRevolvingPlan(
+  userId: string,
+  cardId: string,
+  input: {
+    principalCents?: number;
+    annualRateBps?: number;
+    installmentCount: number;
+    firstDueDate: string;
+  },
+): Promise<RevolvingInstallmentPlan> {
+  if (typeof cardId !== "string" || cardId.trim().length === 0) {
+    throw new Error("Selecciona una tarjeta válida");
+  }
+  assertDate(input.firstDueDate, "primera fecha de pago");
+
+  const cardRef = doc(db, "users", userId, "creditCards", cardId);
+  let computedPlan: RevolvingInstallmentPlan | null = null;
+
+  await runTransaction(db, async (transaction) => {
+    const cardSnapshot = await transaction.get(cardRef);
+    if (!cardSnapshot.exists()) {
+      throw new Error("La tarjeta ya no existe");
+    }
+
+    const card = cardSnapshot.data() as CreditCard;
+    if (
+      !Number.isInteger(card.currentDebtCents) ||
+      card.currentDebtCents <= 0
+    ) {
+      throw new Error("La tarjeta no tiene deuda revolvente para fraccionar");
+    }
+
+    const resolvedPrincipal = input.principalCents ?? card.currentDebtCents;
+    if (
+      typeof resolvedPrincipal !== "number" ||
+      !Number.isInteger(resolvedPrincipal) ||
+      Object.is(resolvedPrincipal, -0) ||
+      resolvedPrincipal <= 0
+    ) {
+      throw new Error("El monto a fraccionar debe ser mayor a 0");
+    }
+    if (resolvedPrincipal > card.currentDebtCents) {
+      throw new Error(
+        "El monto a fraccionar no puede superar la deuda actual",
+      );
+    }
+
+    const resolvedAnnualRateBps = input.annualRateBps ?? card.annualRateBps;
+    if (
+      resolvedAnnualRateBps === undefined ||
+      resolvedAnnualRateBps === null
+    ) {
+      throw new Error(
+        "Configura la TEA de la tarjeta antes de crear un plan de cuotas",
+      );
+    }
+    if (!isValidAnnualRateBps(resolvedAnnualRateBps)) {
+      throw new Error("La TEA debe estar entre 0% y 500%");
+    }
+
+    const plan = buildRevolvingInstallmentPlan({
+      principalCents: toIntCents(resolvedPrincipal),
+      annualRateBps: toIntCents(resolvedAnnualRateBps),
+      installmentCount: input.installmentCount,
+      firstDueDate: input.firstDueDate,
+    });
+    if (!plan) {
+      throw new Error(
+        "Revisa el plazo y los datos para generar el plan de cuotas",
+      );
+    }
+
+    const storedPlan: WithFieldValue<CreditCardRevolvingPlan> = {
+      principalCents: toIntCents(plan.principalCents),
+      annualRateBps: toIntCents(plan.annualRateBps),
+      installmentCount: toIntCents(plan.installmentCount),
+      firstDueDate: input.firstDueDate,
+      estimatedMonthlyPaymentCents: toIntCents(
+        plan.estimatedMonthlyPaymentCents,
+      ),
+      totalInterestCents: toIntCents(plan.totalInterestCents),
+      totalPaymentCents: toIntCents(plan.totalPaymentCents),
+      createdAt: serverTimestamp(),
+    };
+
+    transaction.update(cardRef, {
+      revolvingPlan: storedPlan,
+      updatedAt: serverTimestamp(),
+    });
+    computedPlan = plan;
+  });
+
+  return computedPlan!;
+}
+
+export async function clearCreditCardRevolvingPlan(
+  userId: string,
+  cardId: string,
+): Promise<void> {
+  if (typeof cardId !== "string" || cardId.trim().length === 0) {
+    throw new Error("Selecciona una tarjeta válida");
+  }
+
+  const cardRef = doc(db, "users", userId, "creditCards", cardId);
+  await runTransaction(db, async (transaction) => {
+    const cardSnapshot = await transaction.get(cardRef);
+    if (!cardSnapshot.exists()) {
+      throw new Error("La tarjeta ya no existe");
+    }
+    transaction.update(cardRef, {
+      revolvingPlan: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  });
 }
 
 export async function registerCreditCardPurchase(

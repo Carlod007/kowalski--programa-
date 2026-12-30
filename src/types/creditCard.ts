@@ -12,6 +12,17 @@ export type CreditCardStatementSummary = {
   paidCents: number;
 };
 
+export type CreditCardRevolvingPlan = {
+  principalCents: number;
+  annualRateBps: number;
+  installmentCount: number;
+  firstDueDate: string;
+  estimatedMonthlyPaymentCents: number;
+  totalInterestCents: number;
+  totalPaymentCents: number;
+  createdAt: Timestamp | null;
+};
+
 export type CreditCard = {
   userId: string;
   issuer: string;
@@ -20,6 +31,8 @@ export type CreditCard = {
   currentDebtCents: number;
   closingDay: number;
   dueDay: number;
+  annualRateBps?: number;
+  revolvingPlan?: CreditCardRevolvingPlan;
   lastStatementClosingDate?: string;
   activeStatement?: CreditCardStatementSummary;
   createdAt: Timestamp | null;

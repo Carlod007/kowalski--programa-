@@ -749,6 +749,43 @@ service cloud.firestore {
         return value is string
           && value.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
       }
+      function validCalendarDate(value) {
+        let parts = value.split('-');
+        let year = int(parts[0]);
+        let month = int(parts[1]);
+        let day = int(parts[2]);
+        let date = timestamp.date(year, month, day);
+        return date.year() == year && date.month() == month && date.day() == day;
+      }
+      function annualRateField(data, changed) {
+        return !changed.hasAny(['annualRateBps'])
+          || !('annualRateBps' in data)
+          || (isIntValue(data.annualRateBps)
+            && data.annualRateBps >= 0
+            && data.annualRateBps <= 50000);
+      }
+      function revolvingPlanShape(value) {
+        let keys = ['principalCents', 'annualRateBps', 'installmentCount', 'firstDueDate',
+          'estimatedMonthlyPaymentCents', 'totalInterestCents', 'totalPaymentCents', 'createdAt'];
+        return value is map
+          && value.keys().hasOnly(keys)
+          && value.keys().hasAll(keys)
+          && isIntValue(value.principalCents) && value.principalCents > 0
+          && isIntValue(value.annualRateBps) && value.annualRateBps >= 0 && value.annualRateBps <= 50000
+          && isIntValue(value.installmentCount) && value.installmentCount >= 1 && value.installmentCount <= 60
+          && statementDate(value.firstDueDate) && validCalendarDate(value.firstDueDate)
+          && isIntValue(value.estimatedMonthlyPaymentCents) && value.estimatedMonthlyPaymentCents > 0
+          && nonnegative(value.totalInterestCents)
+          && isIntValue(value.totalPaymentCents)
+          && value.totalPaymentCents == value.principalCents + value.totalInterestCents
+          && value.estimatedMonthlyPaymentCents <= value.totalPaymentCents
+          && value.createdAt == request.time;
+      }
+      function revolvingPlanField(data, changed) {
+        return !changed.hasAny(['revolvingPlan'])
+          || !('revolvingPlan' in data)
+          || revolvingPlanShape(data.revolvingPlan);
+      }
       function statementSummary(value) {
         return value is map
           && value.keys().hasOnly(['id', 'closingDate', 'dueDate', 'statementBalanceCents',
@@ -792,6 +829,8 @@ service cloud.firestore {
                     && request.resource.data.dueDay >= 1
                     && request.resource.data.dueDay <= 31
                     && statementFields(request.resource.data, request.resource.data.keys().toSet())
+                    && annualRateField(request.resource.data, request.resource.data.keys().toSet())
+                    && !('revolvingPlan' in request.resource.data)
                     && request.resource.data.createdAt == request.time
                     && request.resource.data.updatedAt == request.time;
       allow update: if request.auth != null
@@ -806,6 +845,8 @@ service cloud.firestore {
                     && request.resource.data.createdAt == resource.data.createdAt
                     && nonnegative(request.resource.data.currentDebtCents)
                     && statementFields(request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
+                    && annualRateField(request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
+                    && revolvingPlanField(request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
                     && request.resource.data.updatedAt == request.time;
       allow delete: if isDeletingUserData(userId)
                     || (

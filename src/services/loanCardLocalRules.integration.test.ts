@@ -321,4 +321,121 @@ describe.skipIf(!enabled)('loans y creditCards: validación local en emulador', 
     expect((await getDoc(cardRef)).data()).not.toHaveProperty('activeStatement');
     expect((await getDoc(cardRef)).data()).not.toHaveProperty('lastStatementClosingDate');
   });
+
+  function validRevolvingPlan(extra: DocumentData = {}): DocumentData {
+    return {
+      principalCents: 150000,
+      annualRateBps: 6000,
+      installmentCount: 6,
+      firstDueDate: '2027-01-15',
+      estimatedMonthlyPaymentCents: 28624,
+      totalInterestCents: 21740,
+      totalPaymentCents: 171740,
+      createdAt: serverTimestamp(),
+      ...extra,
+    };
+  }
+
+  it.each([0, 5550, 50000])('permite crear tarjeta con annualRateBps válido (%i)', async (annualRateBps) => {
+    await setDoc(cardRef, card({ annualRateBps }));
+    expect((await getDoc(cardRef)).data()?.annualRateBps).toBe(annualRateBps);
+  });
+
+  it.each([-1, 50001, 55.5, '6000', null, true])('rechaza crear tarjeta con annualRateBps inválido: %j', async (annualRateBps) => {
+    await deny(setDoc(cardRef, card({ annualRateBps })));
+  });
+
+  it('rechaza crear tarjeta nueva con revolvingPlan', async () => {
+    await deny(setDoc(cardRef, card({ revolvingPlan: validRevolvingPlan() })));
+  });
+
+  it('permite actualizar y quitar annualRateBps y conserva tarjetas legacy sin tocar esos campos', async () => {
+    await seed(cardPath, card());
+    await updateDoc(cardRef, { currentDebtCents: 5000, updatedAt: serverTimestamp() });
+    await updateDoc(cardRef, { annualRateBps: 5550, updatedAt: serverTimestamp() });
+    expect((await getDoc(cardRef)).data()?.annualRateBps).toBe(5550);
+
+    await updateDoc(cardRef, { annualRateBps: deleteField(), updatedAt: serverTimestamp() });
+    expect((await getDoc(cardRef)).data()).not.toHaveProperty('annualRateBps');
+
+    // Legacy con valores inválidos que no se tocan permanece actualizable en currentDebtCents
+    await seed(cardPath, card({ annualRateBps: 'legacy', revolvingPlan: 'legacy' }));
+    await updateDoc(cardRef, { currentDebtCents: 2500, updatedAt: serverTimestamp() });
+    await deny(updateDoc(cardRef, { annualRateBps: -10, updatedAt: serverTimestamp() }));
+  });
+
+  it('permite guardar, reemplazar y quitar revolvingPlan con los servicios reales y conserva el plan al cambiar deuda', async () => {
+    const {
+      createCreditCard,
+      updateCreditCardAnnualRate,
+      saveCreditCardRevolvingPlan,
+      clearCreditCardRevolvingPlan,
+    } = await import('./creditCardService');
+
+    const createdId = await createCreditCard('owner', {
+      issuer: 'BCP',
+      name: 'Visa Oro',
+      creditLimitCents: 500000,
+      closingDay: 20,
+      dueDay: 5,
+      annualRateBps: 6000,
+    });
+    const createdRef = doc(db, `${profilePath}/creditCards/${createdId}`);
+    await updateDoc(createdRef, { currentDebtCents: 150000, updatedAt: serverTimestamp() });
+
+    const firstPlan = await saveCreditCardRevolvingPlan('owner', createdId, {
+      installmentCount: 6,
+      firstDueDate: '2027-01-15',
+    });
+    expect(firstPlan.installmentCount).toBe(6);
+    expect((await getDoc(createdRef)).data()?.revolvingPlan?.installmentCount).toBe(6);
+
+    // Actualizar deuda o TEA en otro momento no invalida el createdAt del plan guardado
+    await updateDoc(createdRef, { currentDebtCents: 140000, updatedAt: serverTimestamp() });
+    await updateCreditCardAnnualRate('owner', createdId, 4500);
+
+    const replacedPlan = await saveCreditCardRevolvingPlan('owner', createdId, {
+      principalCents: 100000,
+      installmentCount: 12,
+      firstDueDate: '2027-02-15',
+    });
+    expect(replacedPlan.installmentCount).toBe(12);
+    expect((await getDoc(createdRef)).data()?.revolvingPlan?.principalCents).toBe(100000);
+
+    await clearCreditCardRevolvingPlan('owner', createdId);
+    expect((await getDoc(createdRef)).data()).not.toHaveProperty('revolvingPlan');
+  });
+
+  it('rechaza revolvingPlan inválido (campos extra, descuadre, plazos, montos, fecha o createdAt falsificado)', async () => {
+    await seed(cardPath, card({ currentDebtCents: 150000, annualRateBps: 6000 }));
+
+    const invalidPlans: [string, unknown][] = [
+      ['no mapa', 'plan'],
+      ['campo extra', validRevolvingPlan({ extra: true })],
+      ['totalPaymentCents descuadrado', validRevolvingPlan({ totalPaymentCents: 171741 })],
+      ['installmentCount 0', validRevolvingPlan({ installmentCount: 0 })],
+      ['installmentCount 61', validRevolvingPlan({ installmentCount: 61 })],
+      ['principalCents 0', validRevolvingPlan({ principalCents: 0, totalPaymentCents: 21740, estimatedMonthlyPaymentCents: 3623 })],
+      ['principalCents negativo', validRevolvingPlan({ principalCents: -100, totalPaymentCents: 21640 })],
+      ['annualRateBps > 50000', validRevolvingPlan({ annualRateBps: 50001 })],
+      ['annualRateBps negativo', validRevolvingPlan({ annualRateBps: -1 })],
+      ['firstDueDate mes 13', validRevolvingPlan({ firstDueDate: '2027-13-15' })],
+      ['firstDueDate 30 feb', validRevolvingPlan({ firstDueDate: '2027-02-30' })],
+      ['cuota mayor que totalPaymentCents', validRevolvingPlan({ estimatedMonthlyPaymentCents: 171741 })],
+      ['createdAt falsificado', validRevolvingPlan({ createdAt: new Date('2025-01-01T00:00:00Z') })],
+      ['createdAt null', validRevolvingPlan({ createdAt: null })],
+    ];
+
+    for (const [, planValue] of invalidPlans) {
+      await deny(updateDoc(cardRef, { revolvingPlan: planValue, updatedAt: serverTimestamp() }));
+    }
+  });
+
+  it('bloquea a otro usuario y anónimo para modificar annualRateBps o revolvingPlan', async () => {
+    await seed(cardPath, card({ currentDebtCents: 150000 }));
+    await deny(updateDoc(doc(otherDb, cardPath), { annualRateBps: 5000, updatedAt: serverTimestamp() }));
+    await deny(updateDoc(doc(anonDb, cardPath), { annualRateBps: 5000, updatedAt: serverTimestamp() }));
+    await deny(updateDoc(doc(otherDb, cardPath), { revolvingPlan: validRevolvingPlan(), updatedAt: serverTimestamp() }));
+    await deny(updateDoc(doc(anonDb, cardPath), { revolvingPlan: validRevolvingPlan(), updatedAt: serverTimestamp() }));
+  });
 });
