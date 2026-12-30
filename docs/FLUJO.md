@@ -141,16 +141,16 @@ firebase deploy --only hosting --project kowalski-pwa
 
 ## 7. Pendientes en orden
 
-Estado verificado de reglas: **las `firestore.rules` publicadas en producción (`kowalski-pwa`) se verificaron iguales al repositorio el 2026-12-28.**
+Estado verificado de reglas: **las `firestore.rules` publicadas en producción (`kowalski-pwa`) se desplegaron el 2026-12-30 (`1a6f4fd`).**
 
-### Completado recientemente (cuadre de «Cierre de mes»)
-- **Pasos 1–4 completados y publicados en Hosting el 2026-12-29 (`0cf173c`):** motor puro `closingReconciliation.ts` (`b036315`, `4e663ff`), cargador puntual sin caché `closingDetailService.ts` (`641b30e`), pantalla de cierre con 2 tarjetas visibles + detalle plegado y corrección del fallback legacy (`0cf173c`), y actualización documental en `AGENTS.md`, `docs/ARQUITECTURA.md` y `docs/FLUJO.md`.
+### Completado recientemente
+- **Cuadre de «Cierre de mes» (Pasos 1–4 completados y publicados en Hosting el 2026-12-29, `0cf173c`):** motor puro `closingReconciliation.ts` (`b036315`, `4e663ff`), cargador puntual sin caché `closingDetailService.ts` (`641b30e`), pantalla de cierre con 2 tarjetas visibles + detalle plegado y corrección del fallback legacy (`0cf173c`), y actualización documental (`f81e904`).
+- **Tarjetas revolventes (Pasos 1–4 completados y publicados reglas + Hosting el 2026-12-30):** motor puro `creditCardRevolving.ts` (`b5a7684`, TEA → TEM SBS Perú, estimación de interés y plan de cuotas en sistema francés), persistencia + reglas en `firestore.rules` (`1a6f4fd`), interfaz en `CreditCards.tsx` (`2375906`), y actualización documental en `AGENTS.md`, `docs/ARQUITECTURA.md` y `docs/FLUJO.md`.
 
 ### Siguientes pasos en orden (pendientes de `AGENTS.md`)
 1. Validación manual en el celular tras iniciar sesión en la versión publicada.
-2. Tarjetas revolventes: cálculo automático de interés del siguiente ciclo y plan de cuotas a partir de la deuda revolvente.
-3. Monitoreo de errores (Sentry).
-4. Protección financiera completa de `users`, `loans` y `creditCards` (riesgos aceptados en `firestore.rules`, para un backend futuro).
+2. Monitoreo de errores (Sentry).
+3. Protección financiera completa de `users`, `loans` y `creditCards` (riesgos aceptados en `firestore.rules`, para un backend futuro).
 
 ### Después (ideas de plantillas del informe)
 Orden recomendado según `D:\informes-kowalski\auditoria-2026-12-27-publicacion-cierre-plantillas.md`:

@@ -38,20 +38,19 @@ Kowalski es una PWA de finanzas personales en soles peruanos basada en un presup
   - Metas y fondos de ahorro; `computeMonthSavingsMetrics` descuenta `month.remainder.coveredBySavingsCents` en el mes cerrado desde `5702b79`.
   - Cuadre contable de «Cierre de mes»: motor puro `src/utils/closingReconciliation.ts` (`b036315`, `4e663ff` — exige `differenceCents`, ambas `envelopeGaps` y `untrackedSavingsCents` en `0`), cargador puntual sin caché `src/services/closingDetailService.ts` (`641b30e`), pantalla en `mode="detailed"` con 2 tarjetas visibles y detalle `<details>` plegado (Ahorro/traslados y bloque violeta condicional de préstamos), etiqueta `Ahorro acumulado total · a hoy` y corrección del fallback legacy en ambos modos (`0cf173c`). Proyección con `closingPolicy` (`9d06886`) y zona horaria del perfil en `CloseMonth.tsx` (`6952e20`).
   - Préstamos con cuotas, pagos confirmados e importación de préstamos anteriores (`importedExisting`, `fc1958f`) sin inflar sobres.
-  - Tarjetas revolventes con seguimiento manual de compras, estados de cuenta y pagos; si la deuda supera la línea, muestra aviso y «Exceso» sin bloquear.
+  - Tarjetas revolventes con seguimiento manual de compras, estados de cuenta y pagos (si la deuda supera la línea, muestra aviso y «Exceso» sin bloquear); además TEA anual opcional (`annualRateBps`, `0..50000`), motor puro `src/utils/creditCardRevolving.ts` (`b5a7684`, conversión efectiva `TEA → TEM` SBS Perú, estimación referencial de interés del siguiente ciclo y plan de cuotas en sistema francés), persistencia opcional de `annualRateBps` y `revolvingPlan` con validación estricta en `firestore.rules` (`1a6f4fd`) e interfaz en `CreditCards.tsx` (`2375906`).
   - Plantillas de gastos, sugerencias con confirmación, etiquetas opcionales, períodos personalizados en Análisis, objetivos mensuales por subcategoría (informativos), temas manuales y flujos de reinicio/eliminación de datos.
   - Exportación: CSV de tabla plana con punto y coma (`427024c`) y XLSX con 4 hojas (`Resumen`, `Movimientos`, `Presupuesto vs Real`, `Matriz Anual`) (`427024c`, `63da678`, `08e6443`).
   - Seguridad e higiene reciente: `allowScripts` rechaza `protobufjs` (`7b6b73b`); parches de `react-router-dom` (`5f03ac7`), `zod` (`b764c24`) y `es-toolkit` (`f1d87ab`); `.gitignore` cubre `.env.*` (excepto `!.env.example`), `*.pem` y `*.key` (`d2bdc79`).
 - **Servicios y pantallas:** `RegisterIncome.tsx` y `RegisterExpense.tsx` ya no tienen escrituras en línea; delegan en `src/services/transactionService.ts`, `loanService.ts` y `creditCardService.ts`. El campo de perfil `closingNotification` y el código muerto anterior (`getOrCreateMonth`, `registerIncomeSplit`, `getUserProfile`) fueron eliminados.
-- **Pruebas y entorno local:** **308 pruebas unitarias** (en 41 archivos) + **418 pruebas de integración/emulador** en 5 suites (`monthTransactionRules`: 159, `userLastClosedMonthRules`: 73, `loanCardLocalRules`: 100, `loanCardLinkedRules`: 83, `accountDataService`: 3). El entorno local usa Node 24, npm 11, Firebase CLI 16.0.1 y JDK 25 LTS (verificado en el código de `firebase-tools@16.0.1`: `lib/emulator/commandUtils.js:479` fija `MIN_SUPPORTED_JAVA_MAJOR_VERSION = 25` y `lib/emulator/controller.js:184` rechaza versiones anteriores).
+- **Pruebas y entorno local:** **356 pruebas unitarias** (en 43 archivos) + **432 pruebas de integración/emulador** en 5 suites (`monthTransactionRules`: 159, `userLastClosedMonthRules`: 73, `loanCardLocalRules`: 114, `loanCardLinkedRules`: 83, `accountDataService`: 3). El entorno local usa Node 24, npm 11, Firebase CLI 16.0.1 y JDK 25 LTS (verificado en el código de `firebase-tools@16.0.1`: `lib/emulator/commandUtils.js:479` fija `MIN_SUPPORTED_JAVA_MAJOR_VERSION = 25` y `lib/emulator/controller.js:184` rechaza versiones anteriores).
 - **Publicación y reglas en producción:**
-  - Las `firestore.rules` publicadas en producción (`kowalski-pwa`) se verificaron iguales al repositorio el **2026-12-28**.
-  - Hosting (`https://kowalski-pwa.web.app`) desplegado el **2026-12-29** desde `Carlos-Dev` en el commit `0cf173c`.
+  - Las `firestore.rules` publicadas en producción (`kowalski-pwa`) se desplegaron el **2026-12-30** desde `Carlos-Dev` en el commit `1a6f4fd`.
+  - Hosting (`https://kowalski-pwa.web.app`) desplegado el **2026-12-30** desde `Carlos-Dev` en el commit `2375906`.
 
 ## Pendientes conocidos
 
 - **Validación manual tras iniciar sesión** en la versión publicada en Hosting.
-- **Tarjetas revolventes:** falta automatizar el cálculo de interés del siguiente ciclo y la generación de un plan de cuotas a partir de la deuda revolvente.
 - **Monitoreo de errores (Sentry).**
 - **Protección financiera completa de `users`, `loans` y `creditCards`:** delimitada por los riesgos aceptados siguientes (pendiente de backend futuro).
 

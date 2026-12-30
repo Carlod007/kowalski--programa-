@@ -313,6 +313,17 @@ calendario de cuotas (`installments`). Un préstamo anterior
 `fundMovements` solo se conservan para registros históricos previos (las reglas
 no admiten crear nuevos).
 
+### `creditCards/{cardId}`, `statements/{statementId}` y `payments/{paymentId}`
+
+Registra tarjetas de crédito (límite, deuda actual, días de corte y
+vencimiento, estado activo y último corte). Admite opcionalmente
+`annualRateBps` (TEA entera en puntos básicos `0..50000`, `100 bps = 1.00%`) y
+`revolvingPlan` (resumen informativo del plan de cuotas en sistema francés:
+`principalCents`, `annualRateBps`, `installmentCount`, `firstDueDate`,
+`estimatedMonthlyPaymentCents`, `totalInterestCents`, `totalPaymentCents`,
+`createdAt`). Ambos campos se validan estrictamente en `firestore.rules` y no
+modifican sobres, deuda ni pagos.
+
 ---
 
 ## 4. Invariantes — lo que no se debe romper
@@ -399,8 +410,9 @@ reanudable ante fallos de conexión.
   `importedExisting`), `cancelUnusedLoan`, `registerLoanFundedExpense`,
   `recordLoanPayment`.
 - **`creditCardService.ts`**: compras con tarjeta, confirmación/cancelación de
-  estados de cuenta (intereses/cargos como gasto de Necesidad) y pagos de
-  tarjeta (solo reducen deuda).
+  estados de cuenta (intereses/cargos como gasto de Necesidad), pagos de tarjeta
+  (solo reducen deuda), `updateCreditCardAnnualRate`,
+  `saveCreditCardRevolvingPlan` y `clearCreditCardRevolvingPlan`.
 - **`savingsGoalService.ts`**: `assignToGoal`, `unassignFromGoal`,
   `saveGoalDefinitions`, `getGoalAllocations`.
 - **`movementService.ts`**: `getMonthMovements`, `getMonthInitialSplit`.
@@ -421,13 +433,16 @@ reanudable ante fallos de conexión.
   movimientos para el cuadre de cierre), `expenseSuggestionService.ts`,
   `expenseTemplateService.ts`, `monthClosingNoticeService.ts`,
   `subcategoryBudgetService.ts`, `transactionTimingService.ts`.
-- **Utilidades de ahorro y cierre clave:** `src/utils/savingsMetrics.ts`
+- **Utilidades de ahorro, cierre y tarjetas clave:** `src/utils/savingsMetrics.ts`
   (`computeMonthSavingsMetrics`, única fuente de verdad compartida por
   `useAhorroBreakdown` y `monthlySavings.ts`; desde `5702b79` descuenta
-  `month.remainder.coveredBySavingsCents` en las salidas del mes cerrado) y
+  `month.remainder.coveredBySavingsCents` en las salidas del mes cerrado),
   `src/utils/closingReconciliation.ts` (`computeClosingReconciliation`, motor
   puro de cuadre contable del cierre de mes con cálculo independiente de ambos
-  lados, brechas por sobre, ahorro sin rastrear y bloque separado de préstamos).
+  lados, brechas por sobre, ahorro sin rastrear y bloque separado de préstamos) y
+  `src/utils/creditCardRevolving.ts` (`teaBpsToMonthlyRate` según fórmula
+  efectiva SBS Perú, `estimateNextCycleInterest` y
+  `buildRevolvingInstallmentPlan` en sistema francés con centavos enteros).
 
 *(El código muerto anterior — `getOrCreateMonth`, `registerIncomeSplit`,
 `getUserProfile` — ya fue eliminado.)*
@@ -449,7 +464,7 @@ reanudable ante fallos de conexión.
 | `/movements` | Movements | Desglose del ahorro neto del mes y movimientos |
 | `/goals` | SavingsGoals | Metas y fondos: asignar, liberar, historial de asignaciones |
 | `/loans` | Loans *(lazy)* | Préstamos, cuotas, importación de préstamos anteriores y pagos |
-| `/credit-cards` | CreditCards *(lazy)* | Tarjetas revolventes, estados de cuenta, pagos y aviso «Exceso» |
+| `/credit-cards` | CreditCards *(lazy)* | Tarjetas revolventes, TEA opcional, interés estimado del siguiente ciclo, plan de cuotas guardado/simulador, estados de cuenta, pagos y aviso «Exceso» |
 | `/close-month/:monthId?` | CloseMonth | Cuadre contable del cierre o proyección (`mode="detailed"`) con 2 tarjetas visibles y detalle plegado de Ahorro, traslados y préstamos |
 | `/settings` | Settings | Perfil, reparto, políticas de cierre, zona horaria, catálogos, metas, tema, peligro y **versión del build** (`formatAppBuildLabel`) |
 | `/admin` | AdminOnboarding | Reeditar el perfil (restringido por `VITE_ADMIN_UID`) |
@@ -476,13 +491,17 @@ reanudable ante fallos de conexión.
 - **`loans` y `payments`**: contrapartidas de recepción, cancelación y pagos;
   no admite nuevos `fundMovements`.
 - **`creditCards`, `statements` y `payments`**: validación de estados,
-  intereses en Necesidad y correspondencia con `activeStatement`.
+  intereses en Necesidad, correspondencia con `activeStatement` y validación
+  estricta de `annualRateBps` (`0..50000`) y `revolvingPlan` (mapa de 8 claves,
+  fecha calendario real, `totalPaymentCents == principalCents + totalInterestCents`,
+  `createdAt == request.time`, prohibido en `create` y compatible con documentos
+  legacy cuando no cambian).
 - **`movements` y `goalAllocations`**: solo creación validada (incluye
   `closed_month_adjustment`); inmutables fuera de `dataDeletionMode`.
-- **Estado de despliegue en producción:** `firestore.rules` verificadas
-  iguales al repositorio el **2026-12-28**; Hosting
-  (`https://kowalski-pwa.web.app`) desplegado el **2026-12-29** desde
-  `Carlos-Dev` en el commit `0cf173c`.
+- **Estado de despliegue en producción:** `firestore.rules` desplegadas el
+  **2026-12-30** desde `Carlos-Dev` en el commit `1a6f4fd`; Hosting
+  (`https://kowalski-pwa.web.app`) desplegado el **2026-12-30** desde
+  `Carlos-Dev` en el commit `2375906`.
 
 *(Ver los riesgos financieros aceptados en `AGENTS.md`.)*
 
@@ -490,15 +509,15 @@ reanudable ante fallos de conexión.
 
 ## 8. Pruebas
 
-- **Unitarias (sin emulador):** `npm test` — **308 pruebas** en **41 archivos**
+- **Unitarias (sin emulador):** `npm test` — **356 pruebas** en **43 archivos**
   (`src/utils/*.test.ts`, `src/components/*.test.ts`, `src/hooks/*.test.ts`,
   `src/pages/*.test.ts`, `src/services/*.test.ts`).
-- **Integración y reglas contra emuladores (omitidas sin flags):** **418
+- **Integración y reglas contra emuladores (omitidas sin flags):** **432
   pruebas** en 5 suites:
   - Puerto `8180` (Firestore, config temporal fuera del repo; `firebase.json`
     define `8080`):
     - `RUN_MONTH_RULES_TESTS=true`: `monthTransactionRules.integration.test.ts`
-      (159), `loanCardLocalRules.integration.test.ts` (100),
+      (159), `loanCardLocalRules.integration.test.ts` (114),
       `loanCardLinkedRules.integration.test.ts` (83).
     - `RUN_MONTH_RULES_TESTS=true` o `RUN_USER_RULES_TESTS=true`:
       `userLastClosedMonthRules.integration.test.ts` (73).
@@ -542,8 +561,6 @@ por defecto (`--apply` para escribir), `--uid` explícito, respaldo en
 ## 11. Limitaciones conocidas y pendientes
 
 ### Defectos y mejoras pendientes
-- **Tarjetas revolventes:** falta automatizar el cálculo de interés del
-  siguiente ciclo y generar un plan de cuotas a partir de la deuda revolvente.
 - **Monitoreo de errores (Sentry)** y verificación manual tras iniciar sesión
   en producción.
 - **Tamaño de chunks:** `index`, `transactionTiming` y `historyXlsxService`
