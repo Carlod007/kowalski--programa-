@@ -164,7 +164,7 @@ describe("UpcomingDueDatesContent", () => {
     expect(html).toContain(formatCents(60000));
   });
 
-  it("aplica los filtros de préstamos y tarjetas ocultando secciones vacías", () => {
+  it("aplica los filtros de préstamos y tarjetas tanto al resumen como a las secciones", () => {
     const loansOnly = renderInRouter(
       createElement(UpcomingDueDatesContent, {
         summary: sampleSummary,
@@ -172,9 +172,17 @@ describe("UpcomingDueDatesContent", () => {
         onFilterChange: () => {},
       }),
     );
+    expect(loansOnly.indexOf('aria-label="Filtrar vencimientos"')).toBeLessThan(
+      loansOnly.indexOf("Confirmado (vencido + 30 días)"),
+    );
     expect(loansOnly).toContain("BCP Personal");
     expect(loansOnly).not.toContain("Visa Oro");
     expect(loansOnly).toContain("Vencidos");
+    expect(loansOnly).toContain(formatCents(30000)); // 10000 vencido + 20000 soon de préstamos
+    expect(loansOnly).toContain("Vencido:");
+    expect(loansOnly).toContain(formatCents(10000));
+    expect(loansOnly).not.toContain("Guías de plan (30 días)");
+    expect(loansOnly).not.toContain("sin estado de cuenta confirmado");
 
     const cardsOnly = renderInRouter(
       createElement(UpcomingDueDatesContent, {
@@ -186,25 +194,95 @@ describe("UpcomingDueDatesContent", () => {
     expect(cardsOnly).toContain("Visa Oro");
     expect(cardsOnly).not.toContain("BCP Personal");
     expect(cardsOnly).not.toContain("Vencidos");
+    expect(cardsOnly).not.toContain("Vencido:");
+    expect(cardsOnly).toContain(formatCents(0)); // sin pagos confirmados de tarjetas
+    expect(cardsOnly).toContain("Guías de plan (30 días)");
+    expect(cardsOnly).toContain(formatCents(20000));
+    expect(cardsOnly).toContain("sin estado de cuenta confirmado");
   });
 
-  it("muestra estado vacío limpio con enlaces cuando no hay vencimientos", () => {
+  it("muestra estado vacío específico según el filtro activo", () => {
     const emptySummary = buildUpcomingDueDates({
       loans: [],
       cards: [],
       today: "2026-12-30",
     });
 
-    const html = renderInRouter(
+    const allEmpty = renderInRouter(
       createElement(UpcomingDueDatesContent, {
         summary: emptySummary,
         filter: "all",
         onFilterChange: () => {},
       }),
     );
-    expect(html).toContain("No hay vencimientos para mostrar.");
-    expect(html).toContain('href="/loans"');
-    expect(html).toContain('href="/credit-cards"');
+    expect(allEmpty).toContain("No hay vencimientos para mostrar.");
+    expect(allEmpty).toContain('href="/loans"');
+    expect(allEmpty).toContain('href="/credit-cards"');
+
+    const loansEmpty = renderInRouter(
+      createElement(UpcomingDueDatesContent, {
+        summary: emptySummary,
+        filter: "loan",
+        onFilterChange: () => {},
+      }),
+    );
+    expect(loansEmpty).toContain("No tienes cuotas de préstamos pendientes.");
+    expect(loansEmpty).toContain('href="/loans"');
+    expect(loansEmpty).not.toContain('href="/credit-cards"');
+
+    const cardsEmpty = renderInRouter(
+      createElement(UpcomingDueDatesContent, {
+        summary: emptySummary,
+        filter: "credit_card",
+        onFilterChange: () => {},
+      }),
+    );
+    expect(cardsEmpty).toContain("No tienes vencimientos de tarjetas pendientes.");
+    expect(cardsEmpty).toContain('href="/credit-cards"');
+    expect(cardsEmpty).not.toContain('href="/loans"');
+  });
+
+  it("usa badge ámbar (no rojo) para card_statement vencido con mínimo cubierto en tarjeta y pantalla completa", () => {
+    const coveredOverdueSummary = buildUpcomingDueDates({
+      loans: [],
+      cards: [
+        makeCard({
+          id: "c-covered",
+          name: "Black",
+          currentDebtCents: 60000,
+          closingDay: 10,
+          dueDay: 28,
+          activeStatement: {
+            id: "st-covered",
+            closingDate: "2026-12-10",
+            dueDate: "2026-12-28",
+            statementBalanceCents: 60000,
+            minimumPaymentCents: 15000,
+            totalPaymentCents: 60000,
+            paidCents: 15000,
+          },
+        }),
+      ],
+      today: "2026-12-30",
+    });
+
+    const cardHtml = renderInRouter(
+      createElement(UpcomingDueCard, { summary: coveredOverdueSummary }),
+    );
+    expect(cardHtml).toContain("Estado vencido · mínimo cubierto");
+    expect(cardHtml).toContain("bg-amber-50 text-amber-800");
+    expect(cardHtml).not.toContain("bg-red-50 text-red-700");
+
+    const pageHtml = renderInRouter(
+      createElement(UpcomingDueDatesContent, {
+        summary: coveredOverdueSummary,
+        filter: "all",
+        onFilterChange: () => {},
+      }),
+    );
+    expect(pageHtml).toContain("Estado vencido · mínimo cubierto");
+    expect(pageHtml).toContain("bg-amber-50 text-amber-800");
+    expect(pageHtml).not.toContain("bg-red-50 text-red-700");
   });
 });
 
@@ -216,7 +294,12 @@ describe("getCreditCardSummaryStatus (Dashboard UX fix)", () => {
     expect(result.className).toBe("text-amber-700");
   });
 
-  it("mantiene Próximo vencimiento cuando dueDate >= today y prioridad de pagos mínimos vencidos", () => {
+  it("mantiene Próximo vencimiento cuando dueDate >= today (incluyendo el límite exacto === today) y prioridad de pagos mínimos vencidos", () => {
+    const dueToday = getCreditCardSummaryStatus(0, "2026-12-30", "2026-12-30");
+    expect(dueToday.text).toContain("Próximo vencimiento:");
+    expect(dueToday.text).not.toContain("Estado vencido");
+    expect(dueToday.className).toBe("text-stone-400");
+
     const upcoming = getCreditCardSummaryStatus(0, "2027-01-05", "2026-12-30");
     expect(upcoming.text).toContain("Próximo vencimiento:");
     expect(upcoming.className).toBe("text-stone-400");

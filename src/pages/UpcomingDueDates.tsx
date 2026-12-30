@@ -11,7 +11,7 @@ import {
   type UpcomingDueItem,
   type UpcomingDueSummary,
 } from "@/utils/upcomingDueDates";
-import { formatCents } from "@/utils/currency";
+import { formatCents, toIntCents } from "@/utils/currency";
 import { formatDateLabel, now, toDateInputValue } from "@/utils/date";
 
 export type UpcomingDueFilter = "all" | "loan" | "credit_card";
@@ -151,51 +151,61 @@ export function UpcomingDueDatesContent({
     { id: "credit_card", label: "Tarjetas" },
   ];
 
-  const unconfirmedCount = summary.unconfirmedCycleCountNext30Days;
+  const sumConfirmed = (items: readonly UpcomingDueItem[]): number => {
+    let total = 0;
+    for (const item of items) {
+      if (!item.isReferenceGuide && item.amountCents !== null) {
+        total = toIntCents(total + item.amountCents);
+      }
+    }
+    return total;
+  };
+
+  const filteredConfirmedOverdueCents = sumConfirmed(overdueItems);
+  const filteredConfirmedUrgentTotalCents = sumConfirmed([
+    ...overdueItems,
+    ...next30Items,
+  ]);
+
+  let filteredGuidePlanNext30DaysCents = 0;
+  let filteredUnconfirmedCount = 0;
+  for (const item of next30Items) {
+    if (item.kind === "card_revolving_plan" && item.amountCents !== null) {
+      filteredGuidePlanNext30DaysCents = toIntCents(
+        filteredGuidePlanNext30DaysCents + item.amountCents,
+      );
+    }
+    if (item.amountCents === null) {
+      filteredUnconfirmedCount = toIntCents(filteredUnconfirmedCount + 1);
+    }
+  }
+
+  const emptyState =
+    filter === "loan"
+      ? {
+          title: "No tienes cuotas de préstamos pendientes.",
+          subtitle:
+            "Cuando registres un préstamo con cuotas, aparecerán aquí.",
+        }
+      : filter === "credit_card"
+        ? {
+            title: "No tienes vencimientos de tarjetas pendientes.",
+            subtitle:
+              "Cuando registres una tarjeta o confirmes su estado de cuenta, aparecerán aquí.",
+          }
+        : {
+            title: "No hay vencimientos para mostrar.",
+            subtitle:
+              "Registra un préstamo o una tarjeta de crédito para hacer seguimiento a sus fechas.",
+          };
 
   return (
     <>
-      <section className="mt-5 flex flex-col gap-3">
-        <div className="rounded-2xl border border-stone-200 bg-white p-4">
-          <p className="text-xs text-stone-500">
-            Confirmado (vencido + 30 días)
-          </p>
-          <p className="mt-1 text-2xl font-semibold text-stone-900">
-            {formatCents(summary.confirmedUrgentTotalCents)}
-          </p>
-          {summary.confirmedOverdueCents > 0 && (
-            <p className="mt-1 text-xs font-medium text-red-600">
-              Vencido: {formatCents(summary.confirmedOverdueCents)}
-            </p>
-          )}
-        </div>
-
-        {summary.guidePlanNext30DaysCents > 0 && (
-          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-800">
-            <div className="flex items-center justify-between gap-2">
-              <span>Guías de plan (30 días)</span>
-              <span className="font-semibold whitespace-nowrap">
-                {formatCents(summary.guidePlanNext30DaysCents)}
-              </span>
-            </div>
-            <p className="mt-1 text-amber-700">
-              Referencial · no se suma al total confirmado
-            </p>
-          </div>
-        )}
-
-        {unconfirmedCount > 0 && (
-          <p className="rounded-2xl border border-stone-200 bg-white px-4 py-3 text-xs text-stone-600">
-            Además tienes {unconfirmedCount}{" "}
-            {unconfirmedCount === 1
-              ? "corte o vencimiento"
-              : "cortes o vencimientos"}{" "}
-            sin estado de cuenta confirmado.
-          </p>
-        )}
-      </section>
-
-      <div className="mt-4 grid grid-cols-3 gap-2" role="group" aria-label="Filtrar vencimientos">
+      <div
+        className="mt-5 grid grid-cols-3 gap-2"
+        role="group"
+        aria-label="Filtrar vencimientos"
+      >
         {filterButtons.map((option) => (
           <button
             key={option.id}
@@ -213,27 +223,69 @@ export function UpcomingDueDatesContent({
         ))}
       </div>
 
+      <section className="mt-4 flex flex-col gap-3">
+        <div className="rounded-2xl border border-stone-200 bg-white p-4">
+          <p className="text-xs text-stone-500">
+            Confirmado (vencido + 30 días)
+          </p>
+          <p className="mt-1 text-2xl font-semibold text-stone-900">
+            {formatCents(filteredConfirmedUrgentTotalCents)}
+          </p>
+          {filteredConfirmedOverdueCents > 0 && (
+            <p className="mt-1 text-xs font-medium text-red-600">
+              Vencido: {formatCents(filteredConfirmedOverdueCents)}
+            </p>
+          )}
+        </div>
+
+        {filteredGuidePlanNext30DaysCents > 0 && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-800">
+            <div className="flex items-center justify-between gap-2">
+              <span>Guías de plan (30 días)</span>
+              <span className="font-semibold whitespace-nowrap">
+                {formatCents(filteredGuidePlanNext30DaysCents)}
+              </span>
+            </div>
+            <p className="mt-1 text-amber-700">
+              Referencial · no se suma al total confirmado
+            </p>
+          </div>
+        )}
+
+        {filteredUnconfirmedCount > 0 && (
+          <p className="rounded-2xl border border-stone-200 bg-white px-4 py-3 text-xs text-stone-600">
+            Además tienes {filteredUnconfirmedCount}{" "}
+            {filteredUnconfirmedCount === 1
+              ? "corte o vencimiento"
+              : "cortes o vencimientos"}{" "}
+            sin estado de cuenta confirmado.
+          </p>
+        )}
+      </section>
+
       {!hasAnyItem ? (
         <div className="mt-6 rounded-2xl border border-stone-200 bg-white p-6 text-center">
           <p className="text-sm font-medium text-stone-700">
-            No hay vencimientos para mostrar.
+            {emptyState.title}
           </p>
-          <p className="mt-1 text-xs text-stone-400">
-            Registra un préstamo o una tarjeta de crédito para hacer seguimiento a sus fechas.
-          </p>
+          <p className="mt-1 text-xs text-stone-400">{emptyState.subtitle}</p>
           <div className="mt-4 flex items-center justify-center gap-3">
-            <Link
-              to="/loans"
-              className="rounded-xl border border-violet-300 bg-violet-50 px-3 py-2 text-xs font-medium text-violet-700"
-            >
-              Ver préstamos
-            </Link>
-            <Link
-              to="/credit-cards"
-              className="rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-700"
-            >
-              Ver tarjetas
-            </Link>
+            {filter !== "credit_card" && (
+              <Link
+                to="/loans"
+                className="rounded-xl border border-violet-300 bg-violet-50 px-3 py-2 text-xs font-medium text-violet-700"
+              >
+                Ver préstamos
+              </Link>
+            )}
+            {filter !== "loan" && (
+              <Link
+                to="/credit-cards"
+                className="rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-700"
+              >
+                Ver tarjetas
+              </Link>
+            )}
           </div>
         </div>
       ) : (
