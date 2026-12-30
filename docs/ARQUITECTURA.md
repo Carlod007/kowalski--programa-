@@ -442,7 +442,10 @@ reanudable ante fallos de conexión.
   lados, brechas por sobre, ahorro sin rastrear y bloque separado de préstamos) y
   `src/utils/creditCardRevolving.ts` (`teaBpsToMonthlyRate` según fórmula
   efectiva SBS Perú, `estimateNextCycleInterest` y
-  `buildRevolvingInstallmentPlan` en sistema francés con centavos enteros).
+  `buildRevolvingInstallmentPlan` en sistema francés con centavos enteros) y
+  `src/utils/upcomingDueDates.ts` (`buildUpcomingDueDates`, motor puro UTC de
+  próximos vencimientos de préstamos y tarjetas sin doble conteo) junto al
+  componente compacto `src/components/UpcomingDueCard.tsx`.
 
 *(El código muerto anterior — `getOrCreateMonth`, `registerIncomeSplit`,
 `getUserProfile` — ya fue eliminado.)*
@@ -465,6 +468,7 @@ reanudable ante fallos de conexión.
 | `/goals` | SavingsGoals | Metas y fondos: asignar, liberar, historial de asignaciones |
 | `/loans` | Loans *(lazy)* | Préstamos, cuotas, importación de préstamos anteriores y pagos |
 | `/credit-cards` | CreditCards *(lazy)* | Tarjetas revolventes, TEA opcional, interés estimado del siguiente ciclo, plan de cuotas guardado/simulador, estados de cuenta, pagos y aviso «Exceso» |
+| `/upcoming` | UpcomingDueDates *(lazy)* | Próximos vencimientos consolidados de préstamos y tarjetas con totales separados, filtros y agrupación por urgencia |
 | `/close-month/:monthId?` | CloseMonth | Cuadre contable del cierre o proyección (`mode="detailed"`) con 2 tarjetas visibles y detalle plegado de Ahorro, traslados y préstamos |
 | `/settings` | Settings | Perfil, reparto, políticas de cierre, zona horaria, catálogos, metas, tema, peligro y **versión del build** (`formatAppBuildLabel`) |
 | `/admin` | AdminOnboarding | Reeditar el perfil (restringido por `VITE_ADMIN_UID`) |
@@ -501,7 +505,7 @@ reanudable ante fallos de conexión.
 - **Estado de despliegue en producción:** `firestore.rules` desplegadas el
   **2026-12-30** desde `Carlos-Dev` en el commit `1a6f4fd`; Hosting
   (`https://kowalski-pwa.web.app`) desplegado el **2026-12-30** desde
-  `Carlos-Dev` en el commit `2375906`.
+  `Carlos-Dev` en el commit `6c6c4d8`.
 
 *(Ver los riesgos financieros aceptados en `AGENTS.md`.)*
 
@@ -509,7 +513,7 @@ reanudable ante fallos de conexión.
 
 ## 8. Pruebas
 
-- **Unitarias (sin emulador):** `npm test` — **356 pruebas** en **43 archivos**
+- **Unitarias (sin emulador):** `npm test` — **375 pruebas** en **45 archivos**
   (`src/utils/*.test.ts`, `src/components/*.test.ts`, `src/hooks/*.test.ts`,
   `src/pages/*.test.ts`, `src/services/*.test.ts`).
 - **Integración y reglas contra emuladores (omitidas sin flags):** **432

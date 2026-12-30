@@ -146,6 +146,7 @@ Estado verificado de reglas: **las `firestore.rules` publicadas en producción (
 ### Completado recientemente
 - **Cuadre de «Cierre de mes» (Pasos 1–4 completados y publicados en Hosting el 2026-12-29, `0cf173c`):** motor puro `closingReconciliation.ts` (`b036315`, `4e663ff`), cargador puntual sin caché `closingDetailService.ts` (`641b30e`), pantalla de cierre con 2 tarjetas visibles + detalle plegado y corrección del fallback legacy (`0cf173c`), y actualización documental (`f81e904`).
 - **Tarjetas revolventes (Pasos 1–4 completados y publicados reglas + Hosting el 2026-12-30):** motor puro `creditCardRevolving.ts` (`b5a7684`, TEA → TEM SBS Perú, estimación de interés y plan de cuotas en sistema francés), persistencia + reglas en `firestore.rules` (`1a6f4fd`), interfaz en `CreditCards.tsx` (`2375906`), y actualización documental en `AGENTS.md`, `docs/ARQUITECTURA.md` y `docs/FLUJO.md`.
+- **Próximos vencimientos (completado y publicado en Hosting el 2026-12-30, `6c6c4d8`):** motor puro `upcomingDueDates.ts` (`0fa54b7`, `515743a`), tarjeta compacta `UpcomingDueCard.tsx` en `Dashboard.tsx` (0 lecturas extra y corrección del aviso de estado vencido con mínimo cubierto), pantalla lazy `/upcoming` (`UpcomingDueDates.tsx`, `6c6c4d8`) y actualización documental.
 
 ### Siguientes pasos en orden (pendientes de `AGENTS.md`)
 1. Validación manual en el celular tras iniciar sesión en la versión publicada.
@@ -154,18 +155,16 @@ Estado verificado de reglas: **las `firestore.rules` publicadas en producción (
 
 ### Después (ideas de plantillas del informe)
 Orden recomendado según `D:\informes-kowalski\auditoria-2026-12-27-publicacion-cierre-plantillas.md`:
-1. **Próximos vencimientos** (cuotas de préstamos + cortes y pagos de tarjetas).
-2. **Meses de cobertura del fondo de emergencia**.
-3. **Gastos hormiga**.
-4. **Vista anual categoría × mes** (reutilizando `buildAnnualMatrix` del Excel).
-5. **Historial de ahorro acumulado**.
-6. **Plan de pago de deudas**.
+1. **Meses de cobertura del fondo de emergencia**.
+2. **Gastos hormiga**.
+3. **Vista anual categoría × mes** (reutilizando `buildAnnualMatrix` del Excel).
+4. **Historial de ahorro acumulado**.
+5. **Plan de pago de deudas**.
 
 ### Otros pendientes y mejoras
 *(Verificados contra el código actual: ninguno está hecho todavía.)*
 - **Hora opcional de operación (`transactionTime` `"HH:mm"`):** cambia `firestore.rules` (hoy no la admite en registros nuevos), compatible hacia atrás, con pruebas de emulador; luego columna en exportaciones.
 - **UX:**
-  - `"Próximo vencimiento"` ya pasado (`Dashboard.tsx:1035`).
   - Etiqueta `"Reparto inicial (mixto)"` con un solo ingreso (`isMixedInitialSplit` en `src/utils/distribution.ts:56-71` no exige 2+ ingresos).
   - `formatTime24` en zona del perfil / Lima (`History.tsx:541` la llama sin `timeZone`; en exportación ya pasa `timeZone`).
   - Explicar los tres sobres de forma clara.
