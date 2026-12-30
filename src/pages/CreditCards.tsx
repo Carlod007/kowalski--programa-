@@ -5,11 +5,14 @@ import { useAuthStore } from "@/store/authStore";
 import { checkAndRememberMonthClosing } from "@/services/monthClosingNoticeService";
 import {
   cancelLatestCreditCardStatement,
+  clearCreditCardRevolvingPlan,
   confirmCreditCardStatement,
   createCreditCard,
   deleteCreditCardPayment,
   deleteUnusedCreditCard,
   recordCreditCardPayment,
+  saveCreditCardRevolvingPlan,
+  updateCreditCardAnnualRate,
   watchCreditCardPayments,
   watchCreditCardStatements,
   watchCreditCards,
@@ -21,14 +24,146 @@ import type {
   CreditCardWithId,
 } from "@/types/creditCard";
 import {
+  MAX_REVOLVING_INSTALLMENTS,
+  buildRevolvingInstallmentPlan,
+  estimateNextCycleInterest,
+  formatAnnualRateBps,
+  isValidAnnualRateBps,
+  isValidIsoCalendarDate,
+  percentToAnnualRateBps,
+} from "@/utils/creditCardRevolving";
+import {
   getAvailableCreditCents,
   getCreditCardDisplayName,
   getCreditCardStatementStatus,
   getDueDateForClosing,
   getMostRecentClosingDate,
 } from "@/utils/creditCards";
-import { formatCents } from "@/utils/currency";
+import { formatCents, toIntCents } from "@/utils/currency";
 import { formatDateLabel, getMonthId, toDateInputValue } from "@/utils/date";
+import { addMonthsToDate } from "@/utils/loans";
+
+const DECIMAL_TWO_PLACES_RE = /^\d+(?:[.,]\d{1,2})?$/;
+const INTEGER_ONLY_RE = /^\d+$/;
+
+export type AnnualRateParseResult =
+  | { ok: true; bps: number | null }
+  | { ok: false; error: string };
+
+/**
+ * Valida una entrada de TEA anual (%) opcional:
+ * - Vacío -> `{ ok: true, bps: null }` (nunca convierte vacío en 0).
+ * - Número no negativo con máximo 2 decimales dentro de 0..500%.
+ */
+// Exportado para pruebas unitarias sin crear un archivo extra en este paso.
+// eslint-disable-next-line react-refresh/only-export-components
+export function parseAnnualRateInput(raw: string): AnnualRateParseResult {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { ok: true, bps: null };
+  }
+  if (!DECIMAL_TWO_PLACES_RE.test(trimmed)) {
+    return {
+      ok: false,
+      error: "Ingresa una TEA válida (0 a 500%) con máximo 2 decimales.",
+    };
+  }
+  const normalized = trimmed.replace(",", ".");
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 500) {
+    return {
+      ok: false,
+      error: "La TEA debe estar entre 0% y 500%.",
+    };
+  }
+  const bps = percentToAnnualRateBps(parsed);
+  if (bps === null) {
+    return {
+      ok: false,
+      error: "La TEA debe estar entre 0% y 500%.",
+    };
+  }
+  return { ok: true, bps };
+}
+
+function parsePlanPrincipalInput(
+  raw: string,
+  maxDebtCents: number,
+): { ok: true; cents: number } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!DECIMAL_TWO_PLACES_RE.test(trimmed)) {
+    return {
+      ok: false,
+      error: "Ingresa un monto válido en soles con máximo 2 decimales.",
+    };
+  }
+  const parsed = Number(trimmed.replace(",", "."));
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return {
+      ok: false,
+      error: "El monto a financiar debe ser mayor a S/ 0.00.",
+    };
+  }
+  const cents = toIntCents(parsed * 100);
+  if (cents <= 0) {
+    return {
+      ok: false,
+      error: "El monto a financiar debe ser mayor a S/ 0.00.",
+    };
+  }
+  if (cents > maxDebtCents) {
+    return {
+      ok: false,
+      error: `El monto no puede superar la deuda actual (${formatCents(maxDebtCents)}).`,
+    };
+  }
+  return { ok: true, cents };
+}
+
+function parseInstallmentCountInput(
+  raw: string,
+): { ok: true; count: number } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!INTEGER_ONLY_RE.test(trimmed)) {
+    return {
+      ok: false,
+      error: `Ingresa un número entero de cuotas entre 1 y ${MAX_REVOLVING_INSTALLMENTS}.`,
+    };
+  }
+  const count = Number(trimmed);
+  if (
+    !Number.isInteger(count) ||
+    count < 1 ||
+    count > MAX_REVOLVING_INSTALLMENTS
+  ) {
+    return {
+      ok: false,
+      error: `Las cuotas deben estar entre 1 y ${MAX_REVOLVING_INSTALLMENTS}.`,
+    };
+  }
+  return { ok: true, count };
+}
+
+function formatMonthlyRatePercent(monthlyRate: number): string {
+  return `${(monthlyRate * 100).toFixed(2)}%`;
+}
+
+function getDefaultFirstDueDate(
+  card: Pick<CreditCardWithId, "closingDay" | "dueDay" | "activeStatement">,
+  today: string,
+): string {
+  if (card.activeStatement && card.activeStatement.dueDate >= today) {
+    return card.activeStatement.dueDate;
+  }
+  let candidate = getDueDateForClosing(
+    getMostRecentClosingDate(card.closingDay),
+    card.dueDay,
+  );
+  while (candidate < today) {
+    candidate = addMonthsToDate(candidate, 1);
+  }
+  return candidate;
+}
 
 export default function CreditCards() {
   const user = useAuthStore((state) => state.user);
@@ -143,6 +278,7 @@ function CreateCreditCardForm({
   const [limit, setLimit] = useState("");
   const [closingDay, setClosingDay] = useState("");
   const [dueDay, setDueDay] = useState("");
+  const [annualRate, setAnnualRate] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -150,6 +286,12 @@ function CreateCreditCardForm({
     event.preventDefault();
     setSaving(true);
     setError(null);
+    const parsedRate = parseAnnualRateInput(annualRate);
+    if (!parsedRate.ok) {
+      setError(parsedRate.error);
+      setSaving(false);
+      return;
+    }
     try {
       await createCreditCard(userId, {
         issuer,
@@ -157,6 +299,7 @@ function CreateCreditCardForm({
         creditLimitCents: Math.round(parseFloat(limit) * 100),
         closingDay: Number(closingDay),
         dueDay: Number(dueDay),
+        ...(parsedRate.bps !== null ? { annualRateBps: parsedRate.bps } : {}),
       });
       onDone();
     } catch (submissionError) {
@@ -232,6 +375,23 @@ function CreateCreditCardForm({
       <p className="text-xs text-sky-700">
         Si un mes no tiene ese día, se usará su último día.
       </p>
+      <label className="flex flex-col gap-1 text-sm text-stone-600">
+        TEA anual (%)
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0"
+          max="500"
+          step="0.01"
+          placeholder="Ej. 55.50"
+          value={annualRate}
+          onChange={(event) => setAnnualRate(event.target.value)}
+          className="rounded-xl border border-sky-200 bg-white px-3 py-2 text-stone-900"
+        />
+      </label>
+      <p className="text-xs text-sky-700">
+        Opcional. La encuentras en tu estado de cuenta; sirve para estimar intereses y armar planes de cuotas.
+      </p>
       {error && <p className="text-sm text-red-600">{error}</p>}
       <button
         type="submit"
@@ -244,6 +404,221 @@ function CreateCreditCardForm({
   );
 }
 
+type CreditCardPanel = "statement" | "payment" | "tea" | "plan" | "history";
+
+export function ShortenedTermNotice({
+  requestedCount,
+  effectiveCount,
+}: {
+  requestedCount: number;
+  effectiveCount: number;
+}) {
+  if (effectiveCount >= requestedCount) return null;
+  return (
+    <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+      El plazo efectivo se ajustó a {effectiveCount}{" "}
+      {effectiveCount === 1 ? "cuota" : "cuotas"} por redondeo al centavo.
+    </p>
+  );
+}
+
+export function CreditCardRevolvingEstimate({
+  card,
+}: {
+  card: Pick<
+    CreditCardWithId,
+    "currentDebtCents" | "annualRateBps" | "activeStatement"
+  >;
+}) {
+  const hasValidTea = isValidAnnualRateBps(card.annualRateBps);
+
+  if (!hasValidTea) {
+    if (card.currentDebtCents <= 0) return null;
+    return (
+      <div className="mt-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-600">
+        Configura la TEA para ver el interés estimado del próximo ciclo.
+      </div>
+    );
+  }
+
+  const estimate = estimateNextCycleInterest({
+    currentDebtCents: card.currentDebtCents,
+    annualRateBps: card.annualRateBps,
+    activeStatement: card.activeStatement,
+  });
+
+  if (!estimate) return null;
+
+  if (estimate.basis === "paid_in_full") {
+    return (
+      <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs text-teal-800">
+        Estado cubierto al total: S/ 0.00 de interés estimado en el próximo ciclo.
+      </div>
+    );
+  }
+
+  if (estimate.estimatedInterestCents > 0) {
+    return (
+      <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+        <div className="flex items-center justify-between gap-2">
+          <span>Interés estimado próximo ciclo</span>
+          <span className="font-semibold whitespace-nowrap">
+            {formatCents(estimate.estimatedInterestCents)}
+          </span>
+        </div>
+        <p className="mt-1 text-amber-700">
+          TEA {formatAnnualRateBps(estimate.annualRateBps)} · TEM aprox.{" "}
+          {formatMonthlyRatePercent(estimate.monthlyRate)}
+        </p>
+        <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-amber-200 pt-1.5">
+          <span className="font-medium">Saldo revolvente proyectado:</span>
+          <span className="font-semibold whitespace-nowrap">
+            {formatCents(estimate.projectedBalanceCents)}
+          </span>
+        </div>
+        <p className="mt-1.5 text-amber-700">
+          Estimación referencial (sin desgravamen ni cargos diarios). No modifica tus saldos ni registra cargos automáticos.
+        </p>
+      </div>
+    );
+  }
+
+  if (estimate.revolvingBaseCents > 0 && estimate.estimatedInterestCents === 0) {
+    return (
+      <div className="mt-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-600">
+        TEA 0%: S/ 0.00 de interés estimado en el próximo ciclo.
+      </div>
+    );
+  }
+
+  return null;
+}
+
+export function CreditCardSavedPlanView({
+  card,
+  onClearPlan,
+  clearingPlan = false,
+}: {
+  card: Pick<CreditCardWithId, "currentDebtCents" | "revolvingPlan">;
+  onClearPlan?: () => void;
+  clearingPlan?: boolean;
+}) {
+  const savedPlan = card.revolvingPlan;
+  if (!savedPlan) return null;
+
+  const schedule = buildRevolvingInstallmentPlan({
+    principalCents: savedPlan.principalCents,
+    annualRateBps: savedPlan.annualRateBps,
+    installmentCount: savedPlan.installmentCount,
+    firstDueDate: savedPlan.firstDueDate,
+  });
+
+  const debtPaidOff = card.currentDebtCents === 0;
+  const debtChanged =
+    card.currentDebtCents > 0 &&
+    card.currentDebtCents !== savedPlan.principalCents;
+
+  return (
+    <div className="rounded-xl border border-stone-200 bg-white p-3 text-xs">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="font-medium text-stone-900">Plan de cuotas guardado</p>
+          <p className="mt-0.5 text-stone-500">
+            TEA del plan: {formatAnnualRateBps(savedPlan.annualRateBps)} · Primera cuota:{" "}
+            {formatDateLabel(savedPlan.firstDueDate)}
+          </p>
+        </div>
+        {onClearPlan && (
+          <button
+            type="button"
+            disabled={clearingPlan}
+            onClick={onClearPlan}
+            className="shrink-0 font-medium text-red-600 disabled:opacity-50"
+          >
+            {clearingPlan ? "Quitando..." : "Quitar plan"}
+          </button>
+        )}
+      </div>
+
+      <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-stone-600">
+        <p>
+          Cuota mensual estimada:{" "}
+          <span className="font-semibold text-stone-900">
+            {formatCents(savedPlan.estimatedMonthlyPaymentCents)}
+          </span>
+        </p>
+        <p>
+          Plazo efectivo:{" "}
+          <span className="font-medium text-stone-900">
+            {savedPlan.installmentCount}{" "}
+            {savedPlan.installmentCount === 1 ? "cuota" : "cuotas"}
+          </span>
+        </p>
+        <p>
+          Capital del plan:{" "}
+          <span className="font-medium text-stone-900">
+            {formatCents(savedPlan.principalCents)}
+          </span>
+        </p>
+        <p>
+          Interés total estimado:{" "}
+          <span className="font-medium text-stone-900">
+            {formatCents(savedPlan.totalInterestCents)}
+          </span>
+        </p>
+        <p className="col-span-2 border-t border-stone-100 pt-1.5">
+          Total a pagar:{" "}
+          <span className="font-semibold text-stone-900">
+            {formatCents(savedPlan.totalPaymentCents)}
+          </span>
+        </p>
+      </div>
+
+      <p className="mt-2 text-stone-500">
+        Guía informativa de pago: no modifica tus sobres, deuda ni registra pagos automáticos.
+      </p>
+
+      {debtPaidOff && (
+        <p className="mt-2 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-teal-800">
+          Tu deuda actual ya está en S/ 0.00. Puedes quitar este plan guardado.
+        </p>
+      )}
+      {debtChanged && (
+        <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-amber-800">
+          Tu deuda actual ({formatCents(card.currentDebtCents)}) cambió respecto al capital del plan guardado. Puedes actualizarlo o quitarlo.
+        </p>
+      )}
+
+      {schedule && (
+        <details className="mt-2.5 rounded-lg border border-stone-200 bg-stone-50">
+          <summary className="cursor-pointer select-none px-3 py-2 font-medium text-sky-700">
+            Ver cronograma de cuotas
+          </summary>
+          <div className="flex flex-col gap-1.5 border-t border-stone-200 px-3 py-2">
+            {schedule.installments.map((item) => (
+              <div
+                key={item.number}
+                className="flex items-center justify-between gap-2 text-stone-600"
+              >
+                <span>
+                  #{item.number} · {formatDateLabel(item.dueDate)}
+                </span>
+                <span className="whitespace-nowrap">
+                  <span className="font-medium text-stone-900">
+                    {formatCents(item.totalCents)}
+                  </span>{" "}
+                  (cap. {formatCents(item.principalCents)} + int.{" "}
+                  {formatCents(item.interestCents)})
+                </span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function CreditCardCard({
   card,
   userId,
@@ -251,9 +626,7 @@ function CreditCardCard({
   card: CreditCardWithId;
   userId: string;
 }) {
-  const [openPanel, setOpenPanel] = useState<
-    "statement" | "payment" | "history" | null
-  >(null);
+  const [openPanel, setOpenPanel] = useState<CreditCardPanel | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const today = toDateInputValue();
@@ -262,8 +635,9 @@ function CreditCardCard({
   const status = active
     ? getCreditCardStatementStatus(active, today)
     : null;
+  const hasValidTea = isValidAnnualRateBps(card.annualRateBps);
 
-  function togglePanel(panel: "statement" | "payment" | "history") {
+  function togglePanel(panel: CreditCardPanel) {
     setConfirmDelete(false);
     setActionError(null);
     setOpenPanel((current) => (current === panel ? null : panel));
@@ -309,6 +683,12 @@ function CreditCardCard({
         <p className="text-stone-500">
           Disponible: <span className="font-medium text-stone-800">{formatCents(Math.max(0, availableCents))}</span>
         </p>
+        <p className="text-stone-500">
+          TEA:{" "}
+          <span className="font-medium text-stone-800">
+            {hasValidTea ? formatAnnualRateBps(card.annualRateBps) : "Sin configurar"}
+          </span>
+        </p>
         {availableCents < 0 && (
           <p className="text-stone-500">
             Exceso: <span className="font-medium text-stone-800">{formatCents(-availableCents)}</span>
@@ -335,6 +715,8 @@ function CreditCardCard({
         </p>
       )}
 
+      <CreditCardRevolvingEstimate card={card} />
+
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button
           type="button"
@@ -350,6 +732,23 @@ function CreditCardCard({
           className="rounded-lg bg-sky-600 py-2 text-xs font-medium text-white disabled:opacity-40"
         >
           Registrar pago
+        </button>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => togglePanel("tea")}
+          className="rounded-lg border border-stone-300 py-2 text-xs text-stone-600"
+        >
+          {hasValidTea ? "Editar TEA" : "Configurar TEA"}
+        </button>
+        <button
+          type="button"
+          disabled={card.currentDebtCents <= 0 && !card.revolvingPlan}
+          onClick={() => togglePanel("plan")}
+          className="rounded-lg border border-stone-300 py-2 text-xs text-stone-600 disabled:opacity-40"
+        >
+          {card.revolvingPlan ? "Ver plan de cuotas" : "Plan de cuotas"}
         </button>
       </div>
       <button
@@ -372,6 +771,20 @@ function CreditCardCard({
           card={card}
           userId={userId}
           onDone={() => setOpenPanel(null)}
+        />
+      )}
+      {openPanel === "tea" && (
+        <AnnualRateForm
+          card={card}
+          userId={userId}
+          onDone={() => setOpenPanel(null)}
+        />
+      )}
+      {openPanel === "plan" && (
+        <RevolvingPlanPanel
+          card={card}
+          userId={userId}
+          onOpenTea={() => setOpenPanel("tea")}
         />
       )}
       {openPanel === "history" && (
@@ -415,6 +828,334 @@ function CreditCardCard({
       )}
       {actionError && <p className="mt-2 text-xs text-red-600">{actionError}</p>}
     </article>
+  );
+}
+
+function AnnualRateForm({
+  card,
+  userId,
+  onDone,
+}: {
+  card: CreditCardWithId;
+  userId: string;
+  onDone: () => void;
+}) {
+  const initialValue = isValidAnnualRateBps(card.annualRateBps)
+    ? formatAnnualRateBps(card.annualRateBps).replace("%", "")
+    : "";
+  const [annualRate, setAnnualRate] = useState(initialValue);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hasCurrentTea = card.annualRateBps !== undefined;
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    const parsed = parseAnnualRateInput(annualRate);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      setSaving(false);
+      return;
+    }
+    try {
+      await updateCreditCardAnnualRate(userId, card.id, parsed.bps);
+      onDone();
+    } catch (submissionError) {
+      setError(
+        submissionError instanceof Error
+          ? submissionError.message
+          : "No se pudo actualizar la TEA",
+      );
+      setSaving(false);
+    }
+  }
+
+  async function handleClear() {
+    setSaving(true);
+    setError(null);
+    try {
+      await updateCreditCardAnnualRate(userId, card.id, null);
+      onDone();
+    } catch (submissionError) {
+      setError(
+        submissionError instanceof Error
+          ? submissionError.message
+          : "No se pudo quitar la TEA",
+      );
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="mt-3 flex flex-col gap-3 rounded-xl border border-sky-200 bg-sky-50 p-3"
+    >
+      <p className="text-sm font-medium text-sky-900">
+        {hasCurrentTea ? "Editar TEA anual" : "Configurar TEA anual"}
+      </p>
+      <label className="flex flex-col gap-1 text-xs text-stone-600">
+        TEA anual (%)
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0"
+          max="500"
+          step="0.01"
+          placeholder="Ej. 55.50"
+          value={annualRate}
+          onChange={(event) => setAnnualRate(event.target.value)}
+          className="rounded-lg border border-sky-200 bg-white px-2 py-2 text-stone-900"
+        />
+      </label>
+      <p className="text-xs text-sky-700">
+        La encuentras en tu estado de cuenta. Se usa solo para estimaciones informativas y planes de cuotas.
+      </p>
+      {error && <p className="text-xs text-red-600">{error}</p>}
+      <div className="flex gap-2">
+        {hasCurrentTea && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleClear}
+            className="rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-medium text-red-600 disabled:opacity-50"
+          >
+            Quitar TEA
+          </button>
+        )}
+        <button
+          type="submit"
+          disabled={saving}
+          className="flex-1 rounded-lg bg-sky-600 py-2 text-xs font-medium text-white disabled:opacity-50"
+        >
+          {saving ? "Guardando..." : "Guardar TEA"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function RevolvingPlanPanel({
+  card,
+  userId,
+  onOpenTea,
+}: {
+  card: CreditCardWithId;
+  userId: string;
+  onOpenTea: () => void;
+}) {
+  const today = toDateInputValue();
+  const [principalInput, setPrincipalInput] = useState(
+    card.currentDebtCents > 0 ? (card.currentDebtCents / 100).toFixed(2) : "",
+  );
+  const [installmentsInput, setInstallmentsInput] = useState("6");
+  const [firstDueDate, setFirstDueDate] = useState(() =>
+    getDefaultFirstDueDate(card, today),
+  );
+  const [saving, setSaving] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const hasValidTea = isValidAnnualRateBps(card.annualRateBps);
+
+  const parsedPrincipal =
+    card.currentDebtCents > 0
+      ? parsePlanPrincipalInput(principalInput, card.currentDebtCents)
+      : null;
+  const parsedCount = parseInstallmentCountInput(installmentsInput);
+  const hasValidFirstDueDate = isValidIsoCalendarDate(firstDueDate);
+
+  const preview = useMemo(() => {
+    if (
+      !hasValidTea ||
+      !parsedPrincipal?.ok ||
+      !parsedCount.ok ||
+      !hasValidFirstDueDate
+    ) {
+      return null;
+    }
+    return buildRevolvingInstallmentPlan({
+      principalCents: parsedPrincipal.cents,
+      annualRateBps: card.annualRateBps!,
+      installmentCount: parsedCount.count,
+      firstDueDate,
+    });
+  }, [hasValidTea, parsedPrincipal, parsedCount, hasValidFirstDueDate, card.annualRateBps, firstDueDate]);
+
+  async function handleClearPlan() {
+    setClearing(true);
+    setError(null);
+    try {
+      await clearCreditCardRevolvingPlan(userId, card.id);
+    } catch (actionError) {
+      setError(
+        actionError instanceof Error
+          ? actionError.message
+          : "No se pudo quitar el plan guardado",
+      );
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  async function handleSavePlan(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+    if (!hasValidTea) {
+      setError("Configura la TEA de la tarjeta antes de guardar un plan.");
+      return;
+    }
+    if (!parsedPrincipal || !parsedPrincipal.ok) {
+      setError(parsedPrincipal?.error ?? "Revisa el monto a financiar.");
+      return;
+    }
+    if (!parsedCount.ok) {
+      setError(parsedCount.error);
+      return;
+    }
+    if (!hasValidFirstDueDate) {
+      setError("Revisa la primera fecha de pago.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await saveCreditCardRevolvingPlan(userId, card.id, {
+        principalCents: parsedPrincipal.cents,
+        installmentCount: parsedCount.count,
+        firstDueDate,
+      });
+    } catch (submissionError) {
+      setError(
+        submissionError instanceof Error
+          ? submissionError.message
+          : "No se pudo guardar el plan de cuotas",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 flex flex-col gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3">
+      {card.revolvingPlan && (
+        <CreditCardSavedPlanView
+          card={card}
+          onClearPlan={handleClearPlan}
+          clearingPlan={clearing}
+        />
+      )}
+
+      {card.currentDebtCents > 0 && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50 p-3">
+          <p className="text-sm font-medium text-sky-900">
+            {card.revolvingPlan ? "Actualizar plan de cuotas" : "Simular plan de cuotas"}
+          </p>
+
+          {!hasValidTea ? (
+            <div className="mt-2 flex flex-col gap-2 text-xs text-stone-600">
+              <p>
+                Configura primero la TEA anual de la tarjeta para simular y guardar un plan de cuotas.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenTea}
+                className="self-start rounded-lg bg-sky-600 px-3 py-1.5 font-medium text-white"
+              >
+                Configurar TEA
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleSavePlan} className="mt-2 flex flex-col gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <MoneyInput
+                  label="Monto a financiar (S/)"
+                  value={principalInput}
+                  onChange={setPrincipalInput}
+                />
+                <label className="flex flex-col gap-1 text-xs text-stone-600">
+                  Número de cuotas
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    max={MAX_REVOLVING_INSTALLMENTS}
+                    step="1"
+                    value={installmentsInput}
+                    onChange={(event) => setInstallmentsInput(event.target.value)}
+                    className="rounded-lg border border-sky-200 bg-white px-2 py-2 text-stone-900"
+                  />
+                </label>
+              </div>
+              <label className="flex flex-col gap-1 text-xs text-stone-600">
+                Primera fecha de pago
+                <input
+                  type="date"
+                  value={firstDueDate}
+                  onChange={(event) => setFirstDueDate(event.target.value)}
+                  className="rounded-lg border border-sky-200 bg-white px-2 py-2 text-stone-900"
+                />
+              </label>
+
+              {parsedPrincipal && !parsedPrincipal.ok && principalInput.trim() !== "" && (
+                <p className="text-xs text-red-600">{parsedPrincipal.error}</p>
+              )}
+              {!parsedCount.ok && installmentsInput.trim() !== "" && (
+                <p className="text-xs text-red-600">{parsedCount.error}</p>
+              )}
+
+              {preview && parsedCount.ok && (
+                <div className="flex flex-col gap-1.5 rounded-lg border border-sky-200 bg-white p-2.5 text-xs text-stone-600">
+                  <div className="flex justify-between gap-2">
+                    <span>Cuota mensual estimada</span>
+                    <span className="font-semibold text-stone-900">
+                      {formatCents(preview.estimatedMonthlyPaymentCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>Plazo efectivo</span>
+                    <span className="font-medium text-stone-900">
+                      {preview.installmentCount}{" "}
+                      {preview.installmentCount === 1 ? "cuota" : "cuotas"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>Interés total</span>
+                    <span className="font-medium text-stone-900">
+                      {formatCents(preview.totalInterestCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2 border-t border-stone-100 pt-1">
+                    <span>Total a pagar</span>
+                    <span className="font-semibold text-stone-900">
+                      {formatCents(preview.totalPaymentCents)}
+                    </span>
+                  </div>
+                  <ShortenedTermNotice
+                    requestedCount={parsedCount.count}
+                    effectiveCount={preview.installmentCount}
+                  />
+                </div>
+              )}
+
+              <p className="text-xs text-sky-700">
+                Guía informativa de pago: no modifica tus sobres, deuda ni registra pagos automáticos.
+              </p>
+
+              <button
+                type="submit"
+                disabled={saving || !preview}
+                className="rounded-lg bg-sky-600 py-2 text-xs font-medium text-white disabled:opacity-50"
+              >
+                {saving ? "Guardando..." : "Guardar plan"}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {error && <p className="text-xs text-red-600">{error}</p>}
+    </div>
   );
 }
 
