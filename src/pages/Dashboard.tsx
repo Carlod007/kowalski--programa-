@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -48,8 +48,10 @@ import {
   getAvailableCreditCents,
   getCreditCardStatementStatus,
 } from "@/utils/creditCards";
-import { toDateInputValue, formatDateLabel } from "@/utils/date";
+import { toDateInputValue, formatDateLabel, now } from "@/utils/date";
+import { buildUpcomingDueDates } from "@/utils/upcomingDueDates";
 import { summarizeOutflows } from "@/utils/expenseClassification";
+import UpcomingDueCard from "@/components/UpcomingDueCard";
 import BottomNav from "@/components/BottomNav";
 import MovementRow from "@/components/MovementRow";
 import CategoryIcon from "@/components/CategoryIcon";
@@ -92,6 +94,7 @@ export default function Dashboard() {
 
   const canGoForward = viewedMonthId < currentMonthId;
   const isViewingCurrentMonth = viewedMonthId === currentMonthId;
+  const today = toDateInputValue(now(), userProfile?.timeZone);
   const essentialNeedsTotalCents = (userProfile?.essentialNeeds ?? []).reduce(
     (sum, n) => sum + n.monthlyAmountCents,
     0,
@@ -144,6 +147,7 @@ export default function Dashboard() {
         key={viewedMonthId}
         userId={user.uid}
         monthId={viewedMonthId}
+        today={today}
         canGoForward={canGoForward}
         isCurrentMonth={isViewingCurrentMonth}
         profileDistribution={userProfile?.distribution}
@@ -166,6 +170,7 @@ export default function Dashboard() {
 function MonthSummary({
   userId,
   monthId,
+  today,
   canGoForward,
   isCurrentMonth,
   profileDistribution,
@@ -179,6 +184,7 @@ function MonthSummary({
 }: {
   userId: string;
   monthId: string;
+  today: string;
   canGoForward: boolean;
   isCurrentMonth: boolean;
   profileDistribution?: Distribution;
@@ -200,6 +206,11 @@ function MonthSummary({
   const [outflowSyncing, setOutflowSyncing] = useState(false);
   const [loans, setLoans] = useState<LoanWithId[]>([]);
   const [cards, setCards] = useState<CreditCardWithId[]>([]);
+
+  const upcomingSummary = useMemo(
+    () => buildUpcomingDueDates({ loans, cards, today }),
+    [loans, cards, today],
+  );
 
   useEffect(() => {
     if (!isCurrentMonth) return;
@@ -409,9 +420,11 @@ function MonthSummary({
             </h2>
             <div className="rounded-2xl border border-stone-200 bg-white">
               <LoanSummaryCard loans={loans} />
-              <CreditCardSummaryCard cards={cards} />
+              <CreditCardSummaryCard cards={cards} today={today} />
             </div>
           </section>
+
+          <UpcomingDueCard summary={upcomingSummary} />
         </>
       )}
 
@@ -957,7 +970,44 @@ function LoanSummaryCard({ loans }: { loans: LoanWithId[] }) {
   );
 }
 
-function CreditCardSummaryCard({ cards }: { cards: CreditCardWithId[] }) {
+// Exportado para pruebas unitarias del aviso de vencimiento en Dashboard.
+// eslint-disable-next-line react-refresh/only-export-components
+export function getCreditCardSummaryStatus(
+  overdueCount: number,
+  nextStatementDueDate: string | null,
+  today: string,
+): { text: string; className: string } {
+  if (overdueCount > 0) {
+    return {
+      text: `${overdueCount} ${overdueCount === 1 ? "pago mínimo vencido" : "pagos mínimos vencidos"}`,
+      className: "text-red-600",
+    };
+  }
+  if (nextStatementDueDate) {
+    if (nextStatementDueDate < today) {
+      return {
+        text: `Estado vencido (mínimo cubierto): ${formatDateLabel(nextStatementDueDate)}`,
+        className: "text-amber-700",
+      };
+    }
+    return {
+      text: `Próximo vencimiento: ${formatDateLabel(nextStatementDueDate)}`,
+      className: "text-stone-400",
+    };
+  }
+  return {
+    text: "Sin estados de cuenta pendientes",
+    className: "text-stone-400",
+  };
+}
+
+function CreditCardSummaryCard({
+  cards,
+  today,
+}: {
+  cards: CreditCardWithId[];
+  today: string;
+}) {
   const [showInfo, setShowInfo] = useState(false);
   const infoRef = useRef<HTMLDivElement>(null);
 
@@ -972,7 +1022,6 @@ function CreditCardSummaryCard({ cards }: { cards: CreditCardWithId[] }) {
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [showInfo]);
 
-  const today = toDateInputValue();
   const totalDebt = cards.reduce((sum, card) => sum + card.currentDebtCents, 0);
   const totalAvailable = cards.reduce(
     (sum, card) => sum + Math.max(0, getAvailableCreditCents(card)),
@@ -991,6 +1040,11 @@ function CreditCardSummaryCard({ cards }: { cards: CreditCardWithId[] }) {
         getCreditCardStatementStatus(statement, today) !== "paid",
     )
     .sort((a, b) => a.statement.dueDate.localeCompare(b.statement.dueDate))[0];
+  const statusLine = getCreditCardSummaryStatus(
+    overdueCount,
+    nextStatement?.statement.dueDate ?? null,
+    today,
+  );
 
   return (
     <div ref={infoRef} className="relative border-t border-stone-200 p-4">
@@ -1024,16 +1078,8 @@ function CreditCardSummaryCard({ cards }: { cards: CreditCardWithId[] }) {
                 </span>{" "}
                 de línea · {formatCents(totalDebt)} de deuda
               </p>
-              <p
-                className={`mt-1 text-xs ${
-                  overdueCount > 0 ? "text-red-600" : "text-stone-400"
-                }`}
-              >
-                {overdueCount > 0
-                  ? `${overdueCount} ${overdueCount === 1 ? "pago mínimo vencido" : "pagos mínimos vencidos"}`
-                  : nextStatement
-                    ? `Próximo vencimiento: ${formatDateLabel(nextStatement.statement.dueDate)}`
-                    : "Sin estados de cuenta pendientes"}
+              <p className={`mt-1 text-xs ${statusLine.className}`}>
+                {statusLine.text}
               </p>
             </Link>
           )}

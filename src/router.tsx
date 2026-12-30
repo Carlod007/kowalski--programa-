@@ -25,6 +25,7 @@ import SubcategoryBudgets from "@/pages/SubcategoryBudgets";
 const ChartsScreen = lazy(() => import("@/pages/ChartsScreen"));
 const Loans = lazy(() => import("@/pages/Loans"));
 const CreditCards = lazy(() => import("@/pages/CreditCards"));
+const UpcomingDueDates = lazy(() => import("@/pages/UpcomingDueDates"));
 const ADMIN_UID = import.meta.env.VITE_ADMIN_UID;
 
 function LoadingScreen() {
@@ -200,6 +201,14 @@ const router = createBrowserRouter([
         element: (
           <Suspense fallback={<LoadingScreen />}>
             <CreditCards />
+          </Suspense>
+        ),
+      },
+      {
+        path: "/upcoming",
+        element: (
+          <Suspense fallback={<LoadingScreen />}>
+            <UpcomingDueDates />
           </Suspense>
         ),
       },
