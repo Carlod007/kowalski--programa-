@@ -121,6 +121,32 @@ function getNextAnchoredDate(today: string, desiredDay: number): string | null {
   return dateForAnchoredDay(year, month, desiredDay);
 }
 
+/**
+ * Calcula la fecha de vencimiento estimada para una fecha de corte dada en UTC
+ * puro, comparando `dueDay` contra el `closingDay` original (no contra el día
+ * recortado de febrero) para mantener el anclaje correcto de fin de mes.
+ */
+function getDueDateForClosingUtc(
+  closingDate: string,
+  closingDay: number,
+  dueDay: number,
+): string | null {
+  if (!isValidIsoCalendarDate(closingDate)) return null;
+  if (
+    !Number.isInteger(closingDay) ||
+    closingDay < 1 ||
+    closingDay > 31 ||
+    !Number.isInteger(dueDay) ||
+    dueDay < 1 ||
+    dueDay > 31
+  ) {
+    return null;
+  }
+  const { year, month } = parseUtcDate(closingDate);
+  const dueMonthOffset = dueDay > closingDay ? 0 : 1;
+  return dateForAnchoredDay(year, month - 1 + dueMonthOffset, dueDay);
+}
+
 function compareUpcomingDueItems(
   a: UpcomingDueItem,
   b: UpcomingDueItem,
@@ -217,6 +243,7 @@ export function buildUpcomingDueDates(
     const title = getCreditCardDisplayName(card);
     const active = card.activeStatement;
     let hasUnpaidActiveStatement = false;
+    let hasPaidActiveStatement = false;
 
     if (
       active &&
@@ -263,11 +290,32 @@ export function buildUpcomingDueDates(
           isReferenceGuide: false,
           linkTo: "/credit-cards",
         });
+      } else {
+        hasPaidActiveStatement = true;
       }
     }
 
-    const nextClosingDate = getNextAnchoredDate(today, card.closingDay);
-    if (nextClosingDate && nextClosingDate !== active?.closingDate) {
+    let nextClosingDate = getNextAnchoredDate(today, card.closingDay);
+    const confirmedClosingDates = [
+      active?.closingDate,
+      card.lastStatementClosingDate,
+    ].filter(isValidIsoCalendarDate);
+    const latestConfirmedClosing =
+      confirmedClosingDates.length > 0
+        ? confirmedClosingDates.sort().at(-1)!
+        : null;
+    if (nextClosingDate && latestConfirmedClosing) {
+      while (latestConfirmedClosing >= nextClosingDate) {
+        const parsed = parseUtcDate(nextClosingDate);
+        nextClosingDate = dateForAnchoredDay(
+          parsed.year,
+          parsed.month,
+          card.closingDay,
+        );
+      }
+    }
+
+    if (nextClosingDate) {
       const daysUntil = diffCalendarDaysUtc(today, nextClosingDate);
       items.push({
         id: `card:${card.id}:cycle-closing:${nextClosingDate}`,
@@ -285,7 +333,26 @@ export function buildUpcomingDueDates(
     }
 
     if (!hasUnpaidActiveStatement) {
-      const nextDueDate = getNextAnchoredDate(today, card.dueDay);
+      let nextDueDate =
+        hasPaidActiveStatement && nextClosingDate
+          ? getDueDateForClosingUtc(
+              nextClosingDate,
+              card.closingDay,
+              card.dueDay,
+            )
+          : getNextAnchoredDate(today, card.dueDay);
+
+      if (hasPaidActiveStatement && active && nextDueDate) {
+        while (nextDueDate <= active.dueDate || nextDueDate < today) {
+          const parsed = parseUtcDate(nextDueDate);
+          nextDueDate = dateForAnchoredDay(
+            parsed.year,
+            parsed.month,
+            card.dueDay,
+          );
+        }
+      }
+
       if (nextDueDate) {
         const daysUntil = diffCalendarDaysUtc(today, nextDueDate);
         const referenceDebtCents =
