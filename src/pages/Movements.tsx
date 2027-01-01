@@ -5,11 +5,141 @@ import { db } from "@/lib/firebase";
 import { useAuthStore } from "@/store/authStore";
 import { useAhorroBreakdown } from "@/hooks/useAhorroBreakdown";
 import { useCurrentMonthId } from "@/hooks/useCurrentMonthId";
-import { shiftMonthId, formatMonthLabel } from "@/utils/date";
-import { formatCents } from "@/utils/currency";
+import { shiftMonthId, formatMonthLabel, formatDateLabel } from "@/utils/date";
+import { formatCents, toIntCents } from "@/utils/currency";
+import { CATEGORY_META } from "@/utils/category";
 import { getMonthRemainders } from "@/utils/monthRemainders";
 import type { Month } from "@/types/month";
+import type { MovementWithId } from "@/services/movementService";
 import BackButton from "@/components/BackButton";
+
+// Exportado para pruebas unitarias de visibilidad del aviso legacy.
+// eslint-disable-next-line react-refresh/only-export-components
+export function shouldShowLegacyMovementsNotice(
+  untrackedCents: number,
+  isUntrackedDeterminable: boolean,
+): boolean {
+  return untrackedCents !== 0 || !isUntrackedDeterminable;
+}
+
+function formatAdjustmentDelta(deltaCents: number | undefined): {
+  text: string;
+  className: string;
+} {
+  if (typeof deltaCents !== "number" || !Number.isInteger(deltaCents)) {
+    return { text: "No disponible", className: "text-stone-500" };
+  }
+  const normalized = toIntCents(deltaCents);
+  if (normalized > 0) {
+    return { text: `+${formatCents(normalized)}`, className: "text-emerald-700" };
+  }
+  if (normalized < 0) {
+    return {
+      text: `−${formatCents(Math.abs(normalized))}`,
+      className: "text-red-600",
+    };
+  }
+  return { text: formatCents(0), className: "text-stone-900" };
+}
+
+function formatTransferAmount(movement: MovementWithId): {
+  text: string;
+  className: string;
+} {
+  if (
+    typeof movement.amountCents !== "number" ||
+    !Number.isInteger(movement.amountCents)
+  ) {
+    return { text: "No disponible", className: "text-stone-500" };
+  }
+  const normalized = toIntCents(movement.amountCents);
+  if (normalized === 0) {
+    return { text: formatCents(0), className: "text-stone-900" };
+  }
+  if (movement.destination === "ahorro") {
+    return { text: `+${formatCents(normalized)}`, className: "text-emerald-700" };
+  }
+  if (movement.origin === "ahorro") {
+    return {
+      text: `−${formatCents(Math.abs(normalized))}`,
+      className: "text-red-600",
+    };
+  }
+  return { text: formatCents(normalized), className: "text-stone-900" };
+}
+
+export function MovementsListSection({
+  movements,
+  movementsReady,
+}: {
+  movements: MovementWithId[];
+  movementsReady: boolean;
+}) {
+  return (
+    <section
+      className="mt-4 rounded-2xl border border-stone-200 bg-white p-4"
+      aria-labelledby="movements-history-title"
+    >
+      <p
+        id="movements-history-title"
+        className="text-xs font-medium uppercase tracking-wide text-stone-400"
+      >
+        Historial de movimientos
+      </p>
+
+      {!movementsReady ? (
+        <p className="mt-3 text-sm text-stone-400" role="status">
+          Cargando movimientos...
+        </p>
+      ) : movements.length === 0 ? (
+        <p className="mt-3 text-sm text-stone-400">
+          No registraste traslados ni ajustes este mes.
+        </p>
+      ) : (
+        <ul className="mt-3 flex flex-col divide-y divide-stone-100">
+          {movements.map((movement) => {
+            const isAdjustment = movement.kind === "closed_month_adjustment";
+            const title = isAdjustment
+              ? `Ajuste de ${movement.referenceMonthId ? formatMonthLabel(movement.referenceMonthId) : "mes cerrado"}`
+              : `${CATEGORY_META[movement.origin].label} → ${CATEGORY_META[movement.destination].label}`;
+            const subtitle = isAdjustment
+              ? CATEGORY_META[movement.category ?? movement.origin].label
+              : null;
+            const amount = isAdjustment
+              ? formatAdjustmentDelta(movement.deltaCents)
+              : formatTransferAmount(movement);
+            const dateLabel = movement.transactionDate
+              ? formatDateLabel(movement.transactionDate)
+              : "Sin fecha";
+            const reason = movement.reason?.trim();
+
+            return (
+              <li
+                key={movement._id}
+                className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-stone-900">{title}</p>
+                  <p className="mt-0.5 text-xs text-stone-500">
+                    {subtitle ? `${subtitle} · ${dateLabel}` : dateLabel}
+                  </p>
+                  {reason && (
+                    <p className="mt-0.5 text-xs text-stone-400">{reason}</p>
+                  )}
+                </div>
+                <span
+                  className={`shrink-0 text-sm font-medium whitespace-nowrap ${amount.className}`}
+                >
+                  {amount.text}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 export default function Movements() {
   const user = useAuthStore((s) => s.user);
@@ -60,14 +190,6 @@ export default function Movements() {
         </div>
       </div>
 
-      <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
-        <p className="text-xs text-amber-800">
-          Solo se registran los movimientos hechos desde que existe esta
-          pantalla. Ajustes de excedente anteriores no quedaron guardados
-          aquí.
-        </p>
-      </div>
-
       <MovementsContent
         key={viewedMonthId}
         userId={user.uid}
@@ -107,6 +229,8 @@ function MovementsContent({
   }, [userId, monthId]);
 
   const {
+    movements,
+    movementsReady,
     initialSplitAhorroCents,
     isInitialSplitDeterminable,
     isMixedSplit,
@@ -152,6 +276,20 @@ function MovementsContent({
         </p>
       ) : (
         <>
+          {movementsReady &&
+            shouldShowLegacyMovementsNotice(
+              untrackedCents,
+              isUntrackedDeterminable,
+            ) && (
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+                <p className="text-xs text-amber-800">
+                  Solo se registran los movimientos hechos desde que existe esta
+                  pantalla. Ajustes de excedente anteriores no quedaron
+                  guardados aquí.
+                </p>
+              </div>
+            )}
+
           <div className="mt-4 rounded-2xl border border-stone-200 bg-white p-4">
             <p className="text-xs font-medium uppercase tracking-wide text-stone-400">
               Ahorro aportado este mes
@@ -320,6 +458,11 @@ function MovementsContent({
               </Link>
             </p>
           </div>
+
+          <MovementsListSection
+            movements={movements}
+            movementsReady={movementsReady}
+          />
         </>
       )}
     </>
