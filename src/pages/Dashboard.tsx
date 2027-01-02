@@ -751,7 +751,7 @@ function CategoryRow({
           )}
 
           <div
-            className={`mt-3 grid gap-3 rounded-xl bg-stone-50 p-3 text-xs ${
+            className={`mt-3 grid gap-3 rounded-xl bg-stone-50 p-3 text-center text-xs ${
               capWasAdjusted || isMixedSplit || !initialSplitDeterminable
                 ? "grid-cols-2"
                 : "grid-cols-1"
@@ -1386,7 +1386,7 @@ function SavingsRow({
         </div>
       )}
 
-      <div className="mt-3 grid grid-cols-3 gap-3 rounded-xl bg-stone-50 p-3 text-xs">
+      <div className="mt-3 grid grid-cols-3 gap-3 rounded-xl bg-stone-50 p-3 text-center text-xs">
         <div>
           <p className="text-stone-400">
             {isMixedSplit ? "Reparto inicial (mixto)" : "Reparto inicial"}
@@ -1419,7 +1419,7 @@ function SavingsRow({
         </div>
       </div>
 
-      <div className="mt-3 rounded-xl border border-stone-200 p-3">
+      <div className="mt-3 rounded-xl border border-stone-200 p-3 text-center">
         <p className="text-xs text-stone-500">Ahorro acumulado total · a hoy</p>
         <p className="mt-1 text-lg font-semibold text-teal-700">
           {accumulatedCents === null ? "No determinable" : formatCents(accumulatedCents)}
@@ -1433,7 +1433,7 @@ function SavingsRow({
         </p>
       </div>
       {/* Las acciones utilizan el acumulado disponible, no el flujo mensual. */}
-      <div className="mt-2 flex flex-col items-start gap-2 text-xs font-medium text-teal-600">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-teal-600">
         {isCurrentMonth && !(showMove && hasAssignable) && (
           <button type="button" onClick={() => setShowMove(true)}>
             Usar ahorro →
