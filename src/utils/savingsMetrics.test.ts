@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { Timestamp } from "firebase/firestore";
 import {
   computeMonthSavingsMetrics,
+  formatAhorroActualLabel,
+  formatEnvelopeCapVsIncome,
   SAVINGS_DEFICIT_WARNING_COPY,
   SAVINGS_PARTIAL_DEFICIT_WARNING_COPY,
 } from "./savingsMetrics";
@@ -351,5 +353,104 @@ describe("computeMonthSavingsMetrics", () => {
     });
     expect(openMetrics.outflowsCents).toBe(0);
     expect(openMetrics.netFlowCents).toBe(20000);
+  });
+});
+
+describe("formatAhorroActualLabel", () => {
+  it("aclara cuando el aporte neto es negativo solo al excluir aportes directos", () => {
+    expect(
+      formatAhorroActualLabel({
+        isAhorroActualDeterminable: true,
+        netContributionCents: -6596,
+        netFlowCents: 8404,
+        directSavingsCents: 15000,
+        ahorroActualPct: "-43.4",
+      }),
+    ).toBe("Negativo sin aportes directos");
+  });
+
+  it("mantiene Aporte neto negativo cuando el flujo total realmente es negativo o sin aporte directo", () => {
+    expect(
+      formatAhorroActualLabel({
+        isAhorroActualDeterminable: true,
+        netContributionCents: -15500,
+        netFlowCents: -500,
+        directSavingsCents: 15000,
+        ahorroActualPct: "-10.0",
+      }),
+    ).toBe("Aporte neto negativo");
+
+    expect(
+      formatAhorroActualLabel({
+        isAhorroActualDeterminable: true,
+        netContributionCents: -3000,
+        netFlowCents: -3000,
+        directSavingsCents: 0,
+        ahorroActualPct: "-5.0",
+      }),
+    ).toBe("Aporte neto negativo");
+  });
+
+  it("maneja estado no determinable, porcentaje positivo y null", () => {
+    expect(
+      formatAhorroActualLabel({
+        isAhorroActualDeterminable: false,
+        netContributionCents: 0,
+        netFlowCents: null,
+        directSavingsCents: 0,
+        ahorroActualPct: null,
+      }),
+    ).toBe("No determinable");
+
+    expect(
+      formatAhorroActualLabel({
+        isAhorroActualDeterminable: true,
+        netContributionCents: 20000,
+        netFlowCents: 20000,
+        directSavingsCents: 0,
+        ahorroActualPct: "20.0",
+      }),
+    ).toBe("20.0%");
+
+    expect(
+      formatAhorroActualLabel({
+        isAhorroActualDeterminable: true,
+        netContributionCents: 0,
+        netFlowCents: 0,
+        directSavingsCents: 0,
+        ahorroActualPct: null,
+      }),
+    ).toBe("—");
+  });
+});
+
+describe("formatEnvelopeCapVsIncome", () => {
+  it("muestra nota explicativa cuando el tope propio supera los ingresos repartidos", () => {
+    expect(formatEnvelopeCapVsIncome(17238, 15201)).toEqual({
+      value: "113.4%",
+      note: "Incluye traslados o heredado",
+    });
+  });
+
+  it("omite la nota cuando el tope propio no supera los ingresos repartidos", () => {
+    expect(formatEnvelopeCapVsIncome(10000, 10000)).toEqual({
+      value: "100.0%",
+      note: null,
+    });
+    expect(formatEnvelopeCapVsIncome(5000, 10000)).toEqual({
+      value: "50.0%",
+      note: null,
+    });
+  });
+
+  it("no muestra 0.0% cuando no hay ingresos repartidos pero sí existe tope propio", () => {
+    expect(formatEnvelopeCapVsIncome(12000, 0)).toEqual({
+      value: "Sin ingresos repartidos",
+      note: "Incluye traslados o heredado",
+    });
+    expect(formatEnvelopeCapVsIncome(0, 0)).toEqual({
+      value: "0.0%",
+      note: null,
+    });
   });
 });

@@ -9,6 +9,7 @@ import { shiftMonthId, formatMonthLabel, formatDateLabel } from "@/utils/date";
 import { formatCents, toIntCents } from "@/utils/currency";
 import { CATEGORY_META } from "@/utils/category";
 import { getMonthRemainders } from "@/utils/monthRemainders";
+import { formatAhorroActualLabel } from "@/utils/savingsMetrics";
 import type { Month } from "@/types/month";
 import type { MovementWithId } from "@/services/movementService";
 import BackButton from "@/components/BackButton";
@@ -383,15 +384,15 @@ function MovementsContent({
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-stone-600">Actual</span>
+                <span className="text-stone-600">Sobre ingresos</span>
                 <span className="font-medium text-stone-900">
-                  {!isAhorroActualDeterminable
-                    ? "No determinable"
-                    : netContributionCents < 0
-                      ? "Aporte neto negativo"
-                      : ahorroActualPct !== null
-                        ? `${ahorroActualPct}%`
-                        : "—"}
+                  {formatAhorroActualLabel({
+                    isAhorroActualDeterminable,
+                    netContributionCents,
+                    netFlowCents,
+                    directSavingsCents,
+                    ahorroActualPct,
+                  })}
                 </span>
               </div>
               <div className="flex items-center justify-between">

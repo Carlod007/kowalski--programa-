@@ -312,3 +312,62 @@ export function computeMonthSavingsMetrics(
     envelopeDeficitWarning,
   };
 }
+
+/**
+ * Etiqueta legible para la tasa de ahorro sobre ingresos repartidos (excluye
+ * aportes directos a Ahorro). Aclara cuando el resultado es negativo solo por
+ * excluir aportes directos mientras el flujo neto total del mes sigue >= 0.
+ */
+export function formatAhorroActualLabel(input: {
+  isAhorroActualDeterminable: boolean;
+  netContributionCents: number;
+  netFlowCents: number | null;
+  directSavingsCents: number;
+  ahorroActualPct: string | null;
+}): string {
+  if (!input.isAhorroActualDeterminable) {
+    return "No determinable";
+  }
+  if (input.netContributionCents < 0) {
+    if (
+      input.directSavingsCents > 0 &&
+      input.netFlowCents !== null &&
+      input.netFlowCents >= 0
+    ) {
+      return "Negativo sin aportes directos";
+    }
+    return "Aporte neto negativo";
+  }
+  if (input.ahorroActualPct !== null) {
+    return `${input.ahorroActualPct}%`;
+  }
+  return "—";
+}
+
+/**
+ * Relación entre el tope propio de un sobre y los ingresos repartidos del mes.
+ * Nunca muestra `0.0%` cuando no hay ingresos repartidos pero sí existe tope
+ * propio (por traslados o excedente heredado).
+ */
+export function formatEnvelopeCapVsIncome(
+  ownedCapCents: number,
+  totalIncomeCents: number,
+): { value: string; note: string | null } {
+  if (totalIncomeCents <= 0) {
+    if (ownedCapCents > 0) {
+      return {
+        value: "Sin ingresos repartidos",
+        note: "Incluye traslados o heredado",
+      };
+    }
+    return { value: "0.0%", note: null };
+  }
+  const pct = ((ownedCapCents / totalIncomeCents) * 100).toFixed(1);
+  if (ownedCapCents > totalIncomeCents) {
+    return {
+      value: `${pct}%`,
+      note: "Incluye traslados o heredado",
+    };
+  }
+  return { value: `${pct}%`, note: null };
+}

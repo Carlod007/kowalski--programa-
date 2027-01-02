@@ -24,6 +24,10 @@ import {
   isWithinGraceWindow,
 } from "@/utils/transactionTiming";
 import { getMonthRemainders } from "@/utils/monthRemainders";
+import {
+  formatAhorroActualLabel,
+  formatEnvelopeCapVsIncome,
+} from "@/utils/savingsMetrics";
 import { formatCents } from "@/utils/currency";
 import {
   CAP_CATEGORY_ORDER,
@@ -466,6 +470,7 @@ function MonthSummary({
               assignableCents={assignableCents}
               monthlyNetCents={netFlowCents}
               contributedThisMonth={inflowsCents ?? month.ahorroContributedCents}
+              directSavingsCents={month.directSavingsCents ?? 0}
               percentage={month.distribution.ahorro}
               initialSplitAhorroCents={initialSplitAhorroCents}
               isInitialSplitDeterminable={isInitialSplitDeterminable}
@@ -608,10 +613,10 @@ function CategoryRow({
     (resolvedInheritedCents > 0 ||
       hasCategoryMovements ||
       capWasAdjusted);
-  const actualPct =
-    month.totalIncomeCents > 0
-      ? ((ownedCap / month.totalIncomeCents) * 100).toFixed(1)
-      : "0.0";
+  const capVsIncome = formatEnvelopeCapVsIncome(
+    ownedCap,
+    month.totalIncomeCents,
+  );
   const classified =
     expenses === null
       ? null
@@ -762,10 +767,13 @@ function CategoryRow({
 
             {(capWasAdjusted || isMixedSplit || !initialSplitDeterminable) && (
               <div>
-                <p className="text-stone-400">Actual</p>
+                <p className="text-stone-400">Tope vs. ingresos</p>
                 <p className="mt-0.5 font-medium text-stone-900">
-                  {actualPct}%
+                  {capVsIncome.value}
                 </p>
+                {capVsIncome.note && (
+                  <p className="text-stone-400">{capVsIncome.note}</p>
+                )}
                 <p className="text-stone-400">
                   {isMixedSplit ? "Reparto inicial (mixto):" : "Inicial:"}{" "}
                   {initialSplitDeterminable
@@ -1291,6 +1299,7 @@ function SavingsRow({
   unassignedCents,
   assignableCents,
   contributedThisMonth,
+  directSavingsCents,
   monthlyNetCents,
   percentage,
   initialSplitAhorroCents,
@@ -1310,6 +1319,7 @@ function SavingsRow({
   unassignedCents: number | null;
   assignableCents: number;
   contributedThisMonth: number;
+  directSavingsCents: number;
   monthlyNetCents: number | null;
   percentage: number;
   initialSplitAhorroCents: number;
@@ -1396,15 +1406,15 @@ function SavingsRow({
           </p>
         </div>
         <div>
-          <p className="text-stone-400">Actual</p>
+          <p className="text-stone-400">Sobre ingresos</p>
           <p className="mt-0.5 font-medium text-stone-900">
-            {!isAhorroActualDeterminable
-              ? "No determinable"
-              : netContributionCents < 0
-                ? "Aporte neto negativo"
-                : ahorroActualPct !== null
-                  ? `${ahorroActualPct}%`
-                  : "—"}
+            {formatAhorroActualLabel({
+              isAhorroActualDeterminable,
+              netContributionCents,
+              netFlowCents: monthlyNetCents,
+              directSavingsCents,
+              ahorroActualPct,
+            })}
           </p>
         </div>
       </div>

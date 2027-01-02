@@ -354,6 +354,7 @@ describe('contenido compartido del resumen de cierre', () => {
       expect(html).not.toContain('Dinero de préstamos en');
       expect(html).not.toContain('−S/ 0.00');
       expect(html).not.toContain('-0.00');
+      expect(html).not.toContain('proyectado');
     });
 
     it('muestra el bloque violeta de préstamos dentro del <details> solo cuando borrowed.hasActivity', () => {
@@ -520,11 +521,28 @@ describe('contenido compartido del resumen de cierre', () => {
       expect(html).toContain('Proyección - el mes sigue abierto');
       expect(html).toContain('Ocio propio → pasaría al mes siguiente');
       expect(html).toContain('100.00');
-      expect(html).toContain('Sobrante de Necesidad → se sumaría');
+      expect(html).toContain('Sobrante de Necesidad → se sumaría a tu Ahorro');
       expect(html).toContain('200.00');
-      expect(html).toContain('Ahorro neto proyectado de');
+      expect(html).toContain('= Ahorro neto proyectado de');
       expect(html).toContain('400.00');
       expect(html).toContain('Cuadra al centavo');
+
+      const ocioSweepProjection = renderDetailed(openMonth, '2026-12', {
+        initialSplit: { necesidad: 50000, ocio: 30000, ahorro: 20000 },
+        movements: [],
+        expenses: [],
+        closingPolicy: {
+          necesidadSurplus: 'sweep_to_savings',
+          ocioSurplus: 'sweep_to_savings',
+        },
+      });
+      expect(ocioSweepProjection.html).toContain(
+        'Sobrante de Ocio → se sumaría a tu Ahorro',
+      );
+      expect(ocioSweepProjection.html).toContain(
+        'Sobrante de Necesidad → se sumaría a tu Ahorro',
+      );
+      expect(ocioSweepProjection.html).toContain('= Ahorro neto proyectado de');
     });
   });
 });

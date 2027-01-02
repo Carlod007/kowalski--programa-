@@ -695,7 +695,7 @@ export function MonthClosingSummaryDetailedContent({
               savingsBreakdown.ocioToAhorroCents > 0 ||
               allocatedOwn.ocioToNextMonthCents === 0) && (
               <Row
-                label={`Sobrante de Ocio → ${isProjection ? 'se sumaría' : 'a tu Ahorro'}`}
+                label={`Sobrante de Ocio → ${isProjection ? 'se sumaría a tu Ahorro' : 'a tu Ahorro'}`}
                 value={savingsBreakdown.ocioToAhorroCents}
                 valueClassName="text-teal-700"
               />
@@ -703,7 +703,7 @@ export function MonthClosingSummaryDetailedContent({
             {savingsBreakdown.necesidadSweptToAhorroCents !== null &&
               savingsBreakdown.necesidadSweptToAhorroCents > 0 && (
                 <Row
-                  label={`Sobrante de Necesidad → ${isProjection ? 'se sumaría' : 'a tu Ahorro'}`}
+                  label={`Sobrante de Necesidad → ${isProjection ? 'se sumaría a tu Ahorro' : 'a tu Ahorro'}`}
                   value={savingsBreakdown.necesidadSweptToAhorroCents}
                   valueClassName="text-teal-700"
                 />
@@ -738,7 +738,7 @@ export function MonthClosingSummaryDetailedContent({
             )}
             <div className="mt-1 border-t border-stone-100 pt-2">
               <Row
-                label={`= Ahorro neto de ${monthLabel}`}
+                label={`= ${isProjection ? `Ahorro neto proyectado de ${monthLabel}` : `Ahorro neto de ${monthLabel}`}`}
                 value={savingsBreakdown.netSavingsCents}
                 labelClassName="font-semibold text-stone-900"
                 valueClassName={
